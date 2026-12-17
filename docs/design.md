@@ -4,4 +4,6 @@ Each item is a JSON file named for its UUID in a configurable local directory. T
 
 The worker calls the Orca CLI without a shell. A link opens with `orca tab create`; answers use `orca orchestration send --to bot:<name> --type handoff`, adding `--item` when present so the message reaches the item's owning chat. This is preferable to `orca bot item comment`, which requires the originating bot chat. Answers are saved before delivery, and delivery failures remain visible for retry. A successful CLI call means Orca accepted the message, not that a bot read it.
 
+Selecting an answer for a single-question item sends it immediately; multiple questions require all answers and an explicit send. Selections are drafts until delivery succeeds, and old pending deliveries can be retried. Opening the detail marks an item read; opening a link remains a separate action.
+
 The components panel cannot render arbitrary HTML, so local files open in Orca's browser using file URLs. Files and the CLI are local to the worker host. The state log grows with edits and does not merge concurrent changes to the same field; clocks that move backwards can also affect event ordering. Filesystem watchers depend on the operating system and the worker remaining alive, and the Refresh button provides recovery if notifications are missed.

@@ -63,7 +63,8 @@ export function deactivate() {
   settingSubscription?.dispose()
   watcher = undefined
 }
-export default function activate(orca) {
+export default function activate(orca, runCommand = run) {
+  const sending = new Set()
   const ensureWatch = () => startWatching(orca).catch((error) => orca.log(`Inbox watch failed: ${error.message}`))
   settingSubscription = orca.settings.onDidChange?.(() => { void ensureWatch().then(() => orca.panels.post('inbox.changed', {})) })
   orca.panels.handle('inbox.list', async () => {
@@ -79,6 +80,21 @@ export default function activate(orca) {
     items.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
     return { items, errors }
   })
+  const send = async (dir, item) => {
+    if (sending.has(item.id)) throw new Error('Already sending')
+    if (!item.questions?.length || item.questions.some((_, i) => !item.answers?.[i])) throw new Error('Answer every question first')
+    sending.add(item.id)
+    try {
+      const body = item.questions.map((q, i) => `${q.ask}\nAnswer: ${item.answers[i]}`).join('\n\n')
+      const args = ['orchestration', 'send', '--to', `bot:${item.bot}`, '--type', 'handoff', '--subject', `Inbox: ${item.title}`, '--body', body, '--json']
+      if (item.item) args.push('--item', String(item.item))
+      let delivery
+      try { await runCommand('orca', args); delivery = 'sent' }
+      catch (error) { delivery = `failed: ${error.stderr || error.message}` }
+      await append(dir, item.id, { delivery, status: delivery === 'sent' ? 'answered' : 'open' })
+      return { item: await load(dir, item.id) }
+    } finally { sending.delete(item.id) }
+  }
   orca.panels.handle('inbox.change', async (input) => {
     const dir = await directory(orca), item = await load(dir, input.id), event = {}
     if (input.read !== undefined) event.read = Boolean(input.read)
@@ -86,9 +102,12 @@ export default function activate(orca) {
     if (input.index !== undefined) {
       const question = item.questions?.[input.index]
       if (!question || !question.options.includes(input.answer)) throw new Error('Invalid answer')
-      event.index = input.index; event.answer = input.answer; event.status = 'answered'; event.delivery = 'pending'
+      event.index = input.index; event.answer = input.answer; event.status = 'open'; event.delivery = 'draft'
     }
-    await append(dir, item.id, event); return { item: await load(dir, item.id) }
+    await append(dir, item.id, event)
+    const updated = await load(dir, item.id)
+    if (input.index !== undefined && updated.questions?.length === 1) return send(dir, updated)
+    return { item: updated }
   })
   orca.panels.handle('inbox.open', async ({ id }) => {
     const dir = await directory(orca), item = await load(dir, id)
@@ -104,14 +123,7 @@ export default function activate(orca) {
     return {}
   })
   orca.panels.handle('inbox.send', async ({ id }) => {
-    const dir = await directory(orca), item = await load(dir, id)
-    if (!item.questions?.length || item.questions.some((_, i) => !item.answers?.[i])) throw new Error('Answer every question first')
-    const body = item.questions.map((q, i) => `${q.ask}\nAnswer: ${item.answers[i]}`).join('\n\n')
-    const args = ['orchestration', 'send', '--to', `bot:${item.bot}`, '--type', 'handoff', '--subject', `Inbox: ${item.title}`, '--body', body, '--json']
-    if (item.item) args.push('--item', String(item.item))
-    let delivery
-    try { await run('orca', args); delivery = 'sent' }
-    catch (error) { delivery = `failed: ${error.stderr || error.message}` }
-    await append(dir, item.id, { delivery }); return { item: await load(dir, item.id) }
+    const dir = await directory(orca)
+    return send(dir, await load(dir, id))
   })
 }
