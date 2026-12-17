@@ -25,6 +25,8 @@ test('worker reads legacy items and persists read and done without delivery', as
   const dir = await mkdtemp(path.join(tmpdir(), 'bot-inbox-test-'))
   try {
     const id = execFileSync(process.execPath, ['bin/inbox-add.mjs', '--dir', dir, '--bot', 'Example', '--kind', 'report', '--title', 'Report', '--url', 'https://example.com'], { encoding: 'utf8' }).trim()
+    const entry = JSON.parse(await readFile(path.join(dir, `${id}.json`), 'utf8'))
+    await writeFile(path.join(dir, `${id}.json`), JSON.stringify({ ...entry, questions: [{ ask: 'Old question', options: ['A'] }], delivery: 'failed: offline' }))
     const handlers = new Map()
     activate({ settings: { get: async () => dir }, log: () => {}, panels: { handle: (name, fn) => handlers.set(name, fn), post: () => {} } })
     assert.equal(handlers.has('inbox.send'), false)
