@@ -13,13 +13,13 @@ node bin/inbox-add.mjs --bot ExampleBot --kind decision --title 'Choose a direct
 
 Use `--html-path /absolute/path/to/file.html` instead of `--url`, and optionally `--item 123` to route replies to an Orca item. The CLI prints the new ID. `--dir` or `ORCA_INBOX_DIR` overrides the default `~/.orca/inbox`; set the same directory in Settings → Plugins → Bot Inbox. The bot name is supplied per item and must match an Orca bot.
 
-Each `<id>.json` contains `id`, `bot`, `kind`, `title`, ISO `createdAt`, exactly one of `url` and `htmlPath`, optional numeric `item`, optional decision `questions` (`ask`, `options`, `recommended`), `status` (`open`, `answered`, `done`), `read`, and `answers` keyed by question index. `delivery` records the result of the last send. Avoid editing an item while it is being changed in the panel.
+Each `<id>.json` contains `id`, `bot`, `kind`, `title`, ISO `createdAt`, exactly one of `url` and `htmlPath`, optional numeric `item`, optional decision `questions` (`ask`, `options`, `recommended`), `status` (`open`, `answered`, `done`), `read`, and `answers` keyed by question index. Updates are stored separately as immutable JSON events in `.state/`; read the combined view through the panel. `delivery` records the result of the last send. Keep the entry and `.state/` together when backing up the inbox.
 
 ## Use
 
-Install the local folder through Orca's plugin settings, inspect the requested trusted-worker and settings access, and enable only after approval. Open Bot Inbox in the right sidebar and press Refresh to load external additions. Select a decision's answers, then press Send answers to bot. The worker sends an Orca handoff to that bot and routes it to the item when supplied. A failed delivery is shown and can be retried; a successful delivery is not a read receipt. Mark read and Done are separate actions.
+Install the local folder through Orca's plugin settings, inspect the requested trusted-worker and settings access, and enable only after approval. Open Bot Inbox in the right sidebar; filesystem changes refresh the list while the worker is running. Select a decision's answers, then press Send answers to bot. The worker sends an Orca handoff to that bot and routes it to the item when supplied. A failed delivery is shown and can be retried; a successful delivery is not a read receipt. Mark read and Done are separate actions.
 
-The current panel shows local HTML as source text, not rendered HTML. Link opening and bot delivery require a running Orca desktop and have not yet been verified end to end. See [design](docs/design.md) for limitations.
+Links and local HTML open in Orca's browser. HTML files may contain active content, so open files only from sources you trust. The browser and delivery require a running Orca desktop. See [design](docs/design.md) for limitations.
 
 ## Development
 

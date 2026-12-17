@@ -23,6 +23,8 @@ try {
   const configured = values.dir || process.env.ORCA_INBOX_DIR || '~/.orca/inbox'
   const dir = path.resolve(configured.startsWith('~/') ? path.join(os.homedir(), configured.slice(2)) : configured)
   await fs.mkdir(dir, { recursive: true })
-  await fs.writeFile(path.join(dir, `${id}.json`), JSON.stringify(item, null, 2) + '\n', { flag: 'wx' })
+  const temp = path.join(dir, `.${id}.tmp`)
+  await fs.writeFile(temp, JSON.stringify(item, null, 2) + '\n', { flag: 'wx' })
+  await fs.rename(temp, path.join(dir, `${id}.json`))
   console.log(id)
 } catch (error) { console.error(error.message); process.exitCode = 1 }
