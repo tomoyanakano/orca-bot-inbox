@@ -33,7 +33,7 @@ export default function Panel() {
       <Button onPress={() => { set(selected, null); set(html, '') }}>Back</Button>
       <Heading>{current.title}</Heading><Text muted>{current.bot} · {current.kind} · {current.createdAt}</Text>
       <Row gap="xs"><Button onPress={() => change({ id: current.id, read: true })}>Mark read</Button><Button onPress={() => change({ id: current.id, status: 'done', read: true })}>Done</Button></Row>
-      {(current.questions || []).map((q, index) => <Stack gap="xs" key={String(index)}><Text weight="semibold">{q.ask}</Text>{q.options.map((option) => <Button key={option} variant={current.answers?.[index] === option ? 'primary' : 'secondary'} onPress={() => change({ id: current.id, index, answer: option })}>{option}{q.recommended === option ? ' ★ Recommended' : ''}</Button>)}</Stack>)}
+      {(current.questions || []).map((q, index) => <Stack gap="xs" key={String(index)}><Text weight="semibold">{q.ask}</Text>{q.options.map((option) => <Button key={option} tone={current.answers?.[index] === option ? 'accent' : 'neutral'} onPress={() => change({ id: current.id, index, answer: option })}>{option}{q.recommended === option ? ' ★ Recommended' : ''}</Button>)}</Stack>)}
       {current.questions?.length ? <Button onPress={() => send(current.id)}>Send answers to bot</Button> : null}
       {current.delivery ? <Text>Delivery: {current.delivery}</Text> : null}
       {read(html) ? <Text>{read(html)}</Text> : null}
