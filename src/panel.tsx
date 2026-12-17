@@ -16,7 +16,7 @@ async function refresh() {
 async function change(input: { id: string; read?: boolean; status?: string; index?: number; answer?: string }) {
   if (read(busy)) return
   set(busy, true)
-  try { await plugin.request('inbox.change', input); await refresh() } catch (error) { set(message, String(error)); await refresh() }
+  try { await plugin.request('inbox.change', input); await refresh() } catch (error) { await refresh(); set(message, String(error)) }
   finally { set(busy, false) }
 }
 async function selectItem(item: Item) {

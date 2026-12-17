@@ -37,7 +37,7 @@ test('multiple answers require send and failures can be retried', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'bot-inbox-test-'))
   try {
     const questions = [{ ask: 'First', options: ['A', 'B'] }, { ask: 'Second', options: ['C', 'D'] }]
-    const id = execFileSync(process.execPath, ['bin/inbox-add.mjs', '--dir', dir, '--bot', 'Example', '--kind', 'decision', '--title', 'Choices', '--questions', JSON.stringify(questions)], { encoding: 'utf8' }).trim()
+    const id = execFileSync(process.execPath, ['bin/inbox-add.mjs', '--dir', dir, '--bot', 'Example', '--kind', 'decision', '--title', 'Choices', '--url', 'https://example.com', '--questions', JSON.stringify(questions)], { encoding: 'utf8' }).trim()
     const handlers = new Map(); let calls = 0
     activate({ settings: { get: async () => dir }, log: () => {}, panels: { handle: (name, fn) => handlers.set(name, fn), post: () => {} } }, async () => { if (++calls === 1) throw new Error('offline') })
     await handlers.get('inbox.change')({ id, index: 0, answer: 'A' })
