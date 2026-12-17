@@ -1,0 +1,39 @@
+{
+  "manifestVersion": 2,
+  "id": "bot-inbox",
+  "name": "Bot Inbox",
+  "version": "0.1.0",
+  "description": "A local inbox for bot decisions, reports and designs.",
+  "engines": {
+    "orca": ">=1.4.246"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.mjs",
+  "contributes": {
+    "panels": [
+      {
+        "id": "bot-inbox",
+        "title": "Bot Inbox",
+        "icon": "blocks",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "settings": [
+      {
+        "key": "inboxDirectory",
+        "title": "Inbox directory",
+        "type": "string",
+        "default": "~/.orca/inbox"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "settings:own"
+    }
+  ],
+  "repository": "https://github.com/tomoyanakano/orca-bot-inbox",
+  "license": "MIT"
+}
