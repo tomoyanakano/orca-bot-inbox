@@ -1,0 +1,120 @@
+const CSS = `
+  :root { --bg:#ffffff; --fg:#1f2328; --muted:#59636e; --line:#d1d9e0; --card:#f6f8fa; --accent:#0969da; --ask-bg:#fff8c5; --ask-line:#d4a72c; --ok:#1a7f37; --warn:#bc4c00; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0d1117; --fg:#e6edf3; --muted:#9198a1; --line:#3d444d; --card:#151b23; --accent:#4493f8; --ask-bg:#272115; --ask-line:#9e6a03; --ok:#3fb950; --warn:#db6d28; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.75 -apple-system,"Hiragino Sans",sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:32px 20px 64px; }
+  h1 { font-size:24px; line-height:1.4; margin:0 0 6px; }
+  .meta { color:var(--muted); font-size:13px; margin-bottom:24px; }
+  a { color:var(--accent); }
+  .ask { background:var(--ask-bg); border:1px solid var(--ask-line); border-radius:10px; padding:16px 20px; margin-bottom:28px; }
+  .ask .label { font-size:12px; font-weight:700; color:var(--muted); letter-spacing:.04em; }
+  .ask p { margin:4px 0 0; font-size:17px; }
+  h2 { font-size:18px; margin:32px 0 10px; padding-bottom:6px; border-bottom:1px solid var(--line); }
+  h3, h4, h5, h6 { font-size:16px; margin:24px 0 8px; }
+  ul, ol { padding-left:1.3em; margin:8px 0; }
+  li { margin:4px 0; }
+  table { border-collapse:collapse; width:100%; margin:12px 0; }
+  th, td { border:1px solid var(--line); padding:8px 12px; text-align:left; vertical-align:top; }
+  th { background:var(--card); color:var(--muted); font-size:14px; }
+  .rows { display:grid; grid-template-columns:7em 1fr; border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  .rows > div { padding:10px 14px; border-top:1px solid var(--line); }
+  .rows > div:nth-child(-n+2) { border-top:0; }
+  .rows > div:nth-child(odd) { background:var(--card); color:var(--muted); font-size:14px; font-weight:600; }
+  .ok { color:var(--ok); font-weight:600; }
+  .warn { color:var(--warn); font-weight:600; }
+  details { margin-top:28px; color:var(--muted); font-size:14px; }
+  summary { cursor:pointer; }
+  code { font:13px ui-monospace,Menlo,monospace; background:var(--card); padding:1px 5px; border-radius:4px; }
+  pre { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; overflow:auto; }
+  pre code { padding:0; background:none; }
+`
+
+export const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+
+// Bots must not choose colors or run code; this is about appearance, not a hostile-input sanitizer.
+export function sanitizeFragment(html) {
+  const next = html
+    .replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<\/?(script|style|link|meta|base)\b[^>]*>/gi, '')
+    .replace(/\s(?:style|on[a-z]+)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/(href|src)\s*=\s*(["']?)\s*javascript:[^"'\s>]*\2/gi, '$1="#"')
+  return next === html ? next : sanitizeFragment(next)
+}
+
+function inline(text) {
+  const codes = []
+  return text
+    .replace(/`([^`]+)`/g, (_, code) => `\u0000${codes.push(`<code>${escapeHtml(code)}</code>`) - 1}\u0000`)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, href) => `<a href="${escapeHtml(href)}">${label}</a>`)
+    .replace(/\u0000(\d+)\u0000/g, (_, i) => codes[i])
+}
+
+const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => inline(cell.trim()))
+const isTableRule = (line) => /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(line)
+
+// shortcut: no nested lists, emphasis with *, or block quotes; add them when bots need them.
+export function markdownToHtml(markdown) {
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n'), out = []
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i]
+    if (!line.trim()) { i++; continue }
+    if (/^```/.test(line)) {
+      const code = []
+      for (i++; i < lines.length && !/^```/.test(lines[i]); i++) code.push(lines[i])
+      out.push(`<pre><code>${escapeHtml(code.join('\n'))}</code></pre>`); i++; continue
+    }
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line)
+    if (heading) { out.push(`<h${heading[1].length}>${inline(heading[2])}</h${heading[1].length}>`); i++; continue }
+    if (/^\s*</.test(line)) { out.push(line); i++; continue }
+    if (line.includes('|') && isTableRule(lines[i + 1] ?? '')) {
+      const head = cells(line), rows = []
+      for (i += 2; i < lines.length && lines[i].includes('|') && lines[i].trim(); i++) rows.push(cells(lines[i]))
+      out.push(`<table><thead><tr>${head.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`)
+      continue
+    }
+    const list = /^\s*([-*]|\d+\.)\s+/.exec(line)
+    if (list) {
+      const tag = /\d/.test(list[1]) ? 'ol' : 'ul', marker = tag === 'ol' ? /^\s*\d+\.\s+/ : /^\s*[-*]\s+/, items = []
+      for (; i < lines.length && marker.test(lines[i]); i++) items.push(`<li>${inline(lines[i].replace(marker, ''))}</li>`)
+      out.push(`<${tag}>${items.join('')}</${tag}>`); continue
+    }
+    const para = []
+    for (; i < lines.length && lines[i].trim() && !/^(#{1,6}\s|```|\s*<|\s*([-*]|\d+\.)\s)/.test(lines[i]) && !(lines[i].includes('|') && isTableRule(lines[i + 1] ?? '')); i++) para.push(inline(lines[i]))
+    out.push(`<p>${para.join('<br>')}</p>`)
+  }
+  return out.join('\n')
+}
+
+const pad = (n) => String(n).padStart(2, '0')
+export const pageName = (id, date) => `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${id.slice(0, 8)}.html`
+
+export function renderPage({ title, bot, createdAt, summary, body, format }) {
+  const date = new Date(createdAt)
+  const when = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+  const content = sanitizeFragment(format === 'markdown' ? markdownToHtml(body) : body)
+  return `<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>${escapeHtml(title)}</title>
+<style>${CSS}</style>
+</head>
+<body>
+<main>
+  <h1>${escapeHtml(title)}</h1>
+  <div class="meta">${escapeHtml(bot)} · ${when}</div>
+  <div class="ask">
+    <div class="label">結論と、してほしいこと</div>
+${summary.split('\n').filter((l) => l.trim()).map((l) => `    <p>${escapeHtml(l)}</p>`).join('\n')}
+  </div>
+${content}
+</main>
+</body>
+</html>
+`
+}
