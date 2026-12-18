@@ -1,4 +1,4 @@
-export type Item = { id: string; bot: string; kind: string; title: string; createdAt: string; url?: string; htmlPath?: string; item?: number; status: string; read?: boolean; }
+export type Item = { id: string; bot: string; kind: string; title: string; summary?: string; createdAt: string; url?: string; htmlPath?: string; item?: number; status: string; read?: boolean; }
 declare module 'orca' {
   interface PluginRequests {
     'inbox.list': { output: { items: Item[]; errors: string[] } }
