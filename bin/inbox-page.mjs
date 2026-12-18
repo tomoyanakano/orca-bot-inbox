@@ -36,11 +36,12 @@ export const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '
 
 // Bots must not choose colors or run code; this is about appearance, not a hostile-input sanitizer.
 export function sanitizeFragment(html) {
-  return html
+  const next = html
     .replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, '')
     .replace(/<\/?(script|style|link|meta|base)\b[^>]*>/gi, '')
     .replace(/\s(?:style|on[a-z]+)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
     .replace(/(href|src)\s*=\s*(["']?)\s*javascript:[^"'\s>]*\2/gi, '$1="#"')
+  return next === html ? next : sanitizeFragment(next)
 }
 
 function inline(text) {

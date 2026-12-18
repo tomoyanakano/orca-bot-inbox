@@ -22,6 +22,7 @@ test('markdown renders headings, lists, tables, links, bold, code and details', 
 test('fragments lose style, script, event handlers and javascript links', () => {
   const html = sanitizeFragment('<style>p{color:#fff}</style><div class="ok" style="background:#fff" onclick="x()">Hi</div><script>alert(1)</script><link rel="stylesheet" href="a.css"><a href="javascript:alert(1)">x</a>')
   assert.equal(html, '<div class="ok">Hi</div><a href="#">x</a>')
+  assert.doesNotMatch(sanitizeFragment('<scr<script>ipt>alert(1)</scr</script>ipt><p st style="a"yle="color:red">x</p>'), /<script|style=/i)
 })
 
 test('CLI wraps --body-path in the shared page and stores it under pages/', async () => {
