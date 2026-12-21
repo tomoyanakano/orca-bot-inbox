@@ -16,7 +16,7 @@ export async function load(dir, id) {
   const files = await fs.readdir(stateDir).catch((error) => error.code === 'ENOENT' ? [] : Promise.reject(error))
   for (const name of files.filter((name) => name.startsWith(`${id}.`) && name.endsWith('.json')).sort()) {
     const event = JSON.parse(await fs.readFile(path.join(stateDir, name), 'utf8'))
-    if (event.read !== undefined) { item.read = event.read; item.readAt = event.read ? event.readAt : undefined }
+    if (event.read !== undefined) { item.read = event.read; delete item.readAt; if (event.read && event.readAt) item.readAt = event.readAt }
     if (event.status !== undefined) item.status = event.status
     if (event.answer !== undefined) { item.answer = event.answer; item.answeredAt = event.answeredAt; item.answerId = event.answerId; delete item.delivery }
     if (event.delivery !== undefined && event.delivery.answerId === item.answerId) item.delivery = event.delivery

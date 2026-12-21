@@ -116,3 +116,27 @@ test('one-off pages move to 過去 by rule and Living pages stay until put away'
   assert.equal(isPast({ kind: 'living', read: true, createdAt: ago(90 * DAY) }, NOW), false)
   assert.equal(isPast({ kind: 'living', status: 'done', createdAt: ago(0) }, NOW), true)
 })
+
+test('inbox.list answers plain JSON even with a Living page, its automation and an unread toggle', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'bot-inbox-test-')), bin = await mkdtemp(path.join(tmpdir(), 'bot-inbox-bin-')), PATH = process.env.PATH
+  try {
+    const automations = JSON.stringify({ result: { automations: [{ id: 'auto-1', name: '朝ボード', enabled: true, lastRunAt: NOW, nextRunAt: NOW + DAY }] } })
+    await writeFile(path.join(bin, 'orca'), `#!/bin/sh\necho '${automations}'\n`, { mode: 0o755 })
+    process.env.PATH = `${bin}${path.delimiter}${PATH}`
+    const body = path.join(dir, 'board.md')
+    await writeFile(body, '中身')
+    execFileSync(process.execPath, ['bin/inbox-add.mjs', '--dir', dir, '--bot', 'Work', '--kind', 'living', '--key', 'work-morning', '--title', '朝', '--summary', 'x', '--body-path', body, '--automation', 'auto-1'])
+    execFileSync(process.execPath, ['bin/inbox-add.mjs', '--dir', dir, '--bot', 'Work', '--kind', 'report', '--title', '報告', '--summary', 'y', '--body-path', body])
+    const handlers = new Map()
+    activate({ settings: { get: async () => dir }, log: () => {}, panels: { handle: (name, fn) => handlers.set(name, fn), post: () => {} } })
+    await handlers.get('inbox.change')({ id: 'living-work-morning', read: true })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await handlers.get('inbox.change')({ id: 'living-work-morning', read: false })
+    const answer = await handlers.get('inbox.list')()
+    assert.equal(answer.items.length, 2)
+    const living = answer.items.find((item) => item.kind === 'living')
+    assert.equal(living.automationName, '朝ボード')
+    assert.equal(living.read, false)
+    assert.deepEqual(JSON.parse(JSON.stringify(answer)), answer)
+  } finally { process.env.PATH = PATH; deactivate(); await rm(dir, { recursive: true, force: true }); await rm(bin, { recursive: true, force: true }) }
+})
