@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "description": "A local inbox for bot decisions, reports and designs.",
   "engines": {
-    "orca": ">=1.4.247"
+    "orca": ">=1.4.248"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -26,6 +26,14 @@
         "title": "Inbox directory",
         "type": "string",
         "default": "~/.orca/inbox"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "bot-inbox",
+        "text": "Inbox",
+        "icon": "blocks",
+        "tooltip": "Bot Inbox: ページのリンクを開けるよう、worker を動かし続けています"
       }
     ]
   },

@@ -64,7 +64,7 @@ out=$(node bin/inbox-add.mjs --bot ExampleBot --kind decision --title '修復の
 orca bot item set 123 --status needs-you --comment "Inbox のページで A・B・C から選んでください: $(printf '%s\n' "$out" | sed -n 3p)" --ask '修復の手順はどれで進めますか?'
 ```
 
-Pages from `--body-path` are served by the plugin on `127.0.0.1:47615` with a token kept in the entry, so the link keeps working after Orca restarts while the plugin is running. For `--url` the link is that URL; for `--html-path` it is a `file://` URL.
+Pages from `--body-path` are served by the plugin on `127.0.0.1:47615` with a token kept in the entry, so the link keeps working after Orca restarts while the plugin is enabled. The plugin shows an "Inbox" status bar item; while it has one, Orca keeps the worker, and so the page server, running instead of stopping it when idle. For `--url` the link is that URL; for `--html-path` it is a `file://` URL.
 
 Each `<id>.json` contains `id`, `bot`, `kind`, `title`, `summary`, ISO `createdAt`, a URL or HTML path, optional numeric `item`, optional `questions`, `linkToken` for pages, `status`, and `read`; answers and their delivery are folded in from `.state/` as `answer`, `answeredAt` and `delivery`. Older entries without a summary remain readable. Updates are stored as immutable events in `.state/`; keep both together when backing up the inbox.
 
