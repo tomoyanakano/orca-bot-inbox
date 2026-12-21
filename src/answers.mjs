@@ -1,5 +1,4 @@
 import http from 'node:http'
-import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { answerMessage } from './questions.mjs'
@@ -27,7 +26,8 @@ export async function deliver(item, answer) {
   } catch (error) { return { ok: false, at, error: error.message } }
 }
 
-const BODY_LIMIT = 64 * 1024
+// Room for the largest valid answer: 21 notes of 4000 characters at up to 4 bytes each.
+const BODY_LIMIT = 512 * 1024
 const readJson = (request) => new Promise((resolve, reject) => {
   let size = 0, chunks = []
   request.on('data', (chunk) => { size += chunk.length; if (size > BODY_LIMIT) { reject(new Error('答えが長すぎます')); request.destroy() } else chunks.push(chunk) })
@@ -35,9 +35,8 @@ const readJson = (request) => new Promise((resolve, reject) => {
   request.on('error', reject)
 })
 
-// Pages are served here so their form can post back; the token keeps other web pages from reading or answering.
+// Pages are served here so their form can post back; each entry's own token keeps other pages from reading or answering it.
 export function startAnswerServer({ allowed, page, status, submit, log }) {
-  const token = randomUUID()
   const server = http.createServer(async (request, response) => {
     const reply = (code, body, type = 'application/json; charset=utf-8') => {
       response.writeHead(code, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
@@ -47,7 +46,7 @@ export function startAnswerServer({ allowed, page, status, submit, log }) {
       const url = new URL(request.url, 'http://127.0.0.1')
       const match = /^\/items\/([a-zA-Z0-9_-]+)(\/answer)?$/.exec(url.pathname)
       const given = url.searchParams.get('token')
-      if (!match || !given || (given !== token && !(await allowed(match[1], given).catch(() => false)))) return reply(404, { error: 'Not found' })
+      if (!match || !given || !(await allowed(match[1], given).catch(() => false))) return reply(404, { error: 'Not found' })
       const [, id, answer] = match
       if (!answer && request.method === 'GET') return reply(200, await page(id), 'text/html; charset=utf-8')
       if (answer && request.method === 'GET') return reply(200, await status(id))
@@ -73,7 +72,7 @@ export function startAnswerServer({ allowed, page, status, submit, log }) {
   server.on('error', (error) => log(`Inbox answer server failed: ${error.message}`))
   server.unref()
   return {
-    url: async (id, itemToken) => pageUrl(id, itemToken || token, await ready),
+    url: async (id, token) => pageUrl(id, token, await ready),
     close: () => server.close()
   }
 }

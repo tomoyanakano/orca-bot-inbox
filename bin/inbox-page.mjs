@@ -43,6 +43,8 @@ const CSS = `
   textarea { display:block; width:100%; min-height:64px; margin-top:4px; padding:8px 10px; font:inherit; font-size:15px; line-height:1.6; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:8px; }
   button { font:inherit; font-weight:700; color:#ffffff; background:var(--accent); border:0; border-radius:8px; padding:8px 20px; margin-top:14px; cursor:pointer; }
   button:disabled { opacity:.5; cursor:default; }
+  button.clear { color:var(--muted); background:none; border:1px solid var(--line); font-weight:600; font-size:13px; padding:2px 12px; margin:4px 10px 0; }
+  .reply { margin:12px 0 0; font-weight:700; }
   #answer-status { margin:10px 0 0; }
 `
 
@@ -108,19 +110,27 @@ export const pageName = (id, date) => `${date.getFullYear()}${pad(date.getMonth(
 
 // The worker serves the page at /items/<id>?token=... and accepts the answer next to it; a file:// copy cannot send.
 const SCRIPT = `
-const form = document.getElementById('answers'), status = document.getElementById('answer-status'), button = form.querySelector('button')
+const form = document.getElementById('answers'), status = document.getElementById('answer-status'), button = form.querySelector('button[type=submit]')
 const say = (text, tone) => { status.textContent = text; status.className = tone || '' }
 const url = location.pathname.replace(/\\/$/, '') + '/answer' + location.search
 const sendable = location.protocol === 'http:' && new URLSearchParams(location.search).has('token')
-if (!sendable) { button.disabled = true; say('このページからは送れません。Orca の Bot Inbox パネルから開き直すか、パネルで答えてください。', 'warn') }
+if (!sendable) { button.disabled = true; say('このページからは送れません。Orca の Bot Inbox パネルか、項目のリンクから開き直してください。', 'warn') }
 const show = (result) => {
   if (!result.answeredAt) return
   if (result.delivery?.ok) say('送りました。bot に届いています（' + new Date(result.delivery.at).toLocaleString() + '）。直して送り直すこともできます。', 'ok')
   else if (result.delivery) say('答えは保存しましたが、bot に届けられませんでした: ' + result.delivery.error + ' もう一度「答えを送る」を押すと送り直します。', 'warn')
+  else if (result.item) say('答えは保存しました。bot に送っているところです。少しあとで開き直すと、届いたかが分かります。')
   else say('答えは保存しました。項目番号がないため bot には届きません。', 'warn')
 }
+let edited = false
+form.addEventListener('input', () => { edited = true })
+form.addEventListener('click', (event) => {
+  const name = event.target.dataset?.clear
+  if (name) { form.querySelectorAll('input[name="' + CSS.escape(name) + '"]').forEach((input) => { input.checked = false }); edited = true }
+})
 if (sendable) fetch(url).then((r) => r.ok ? r.json() : null).then((result) => {
   if (!result?.answer) return
+  if (edited) return show(result)
   for (const [id, value] of Object.entries(result.answer.choices)) { const input = form.querySelector('input[name="choice:' + CSS.escape(id) + '"][value="' + CSS.escape(value) + '"]'); if (input) input.checked = true }
   for (const [id, value] of Object.entries(result.answer.notes)) { const area = form.querySelector('textarea[name="note:' + CSS.escape(id) + '"]'); if (area) area.value = value }
   form.querySelector('textarea[name="note"]').value = result.answer.note || ''
@@ -148,7 +158,8 @@ export function renderQuestions(questions) {
   const block = questions.map((question, index) => `  <fieldset>
     <legend>問い ${index + 1}. ${escapeHtml(question.text)}</legend>
 ${question.options.map((option) => `    <label class="opt"><input type="radio" name="choice:${escapeHtml(question.id)}" value="${option.id}"><span><strong>${option.id}</strong>: ${escapeHtml(option.label)}${option.recommended ? ' <span class="rec">おすすめ</span>' : ''}${option.description ? `<div class="desc">${escapeHtml(option.description)}</div>` : ''}</span></label>`).join('\n')}
-${question.reason ? `    <p class="reason">理由: ${escapeHtml(question.reason)}</p>\n` : ''}    <label class="note">質問・備考<textarea name="note:${escapeHtml(question.id)}" rows="2"></textarea></label>
+${question.reason ? `    <p class="reason">理由: ${escapeHtml(question.reason)}</p>\n` : ''}    <button type="button" class="clear" data-clear="choice:${escapeHtml(question.id)}">選択を外す</button>
+    <label class="note">質問・備考<textarea name="note:${escapeHtml(question.id)}" rows="2"></textarea></label>
   </fieldset>`).join('\n')
   return `<form class="questions" id="answers">
   <h2>決めてほしいこと</h2>
@@ -160,7 +171,7 @@ ${block}
 <script>${SCRIPT}</script>`
 }
 
-export function renderPage({ title, bot, createdAt, summary, body, format, questions }) {
+export function renderPage({ title, bot, createdAt, summary, body, format, questions, replyItem }) {
   const date = new Date(createdAt)
   const when = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
   const content = sanitizeFragment(format === 'markdown' ? markdownToHtml(body) : body)
@@ -179,7 +190,7 @@ export function renderPage({ title, bot, createdAt, summary, body, format, quest
   <div class="ask">
     <div class="label">結論と、してほしいこと</div>
 ${summary.split('\n').filter((l) => l.trim()).map((l) => `    <p>${escapeHtml(l)}</p>`).join('\n')}
-  </div>
+${replyItem ? `    <p class="reply">項目で答える（#${replyItem}）</p>\n` : ''}  </div>
 ${questions ? renderQuestions(questions) + '\n' : ''}${content}
 </main>
 </body>

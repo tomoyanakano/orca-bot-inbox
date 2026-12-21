@@ -25,6 +25,7 @@ try {
   if (values.item && !/^[1-9][0-9]*$/.test(values.item)) throw new Error('Item must be a positive number')
   const configured = values.dir || process.env.ORCA_INBOX_DIR || '~/.orca/inbox'
   const dir = path.resolve(configured.startsWith('~/') ? path.join(os.homedir(), configured.slice(2)) : configured)
+  if (values['questions-path'] && !format) throw new Error('--questions-path needs --body-path: questions are answered in the Inbox page')
   let questions
   if (values['questions-path']) {
     try { questions = normalizeQuestions(JSON.parse(await fs.readFile(values['questions-path'], 'utf8'))) }
@@ -37,7 +38,7 @@ try {
     const body = await fs.readFile(values['body-path'], 'utf8')
     htmlPath = path.join(dir, 'pages', pageName(id, now))
     await fs.mkdir(path.dirname(htmlPath), { recursive: true })
-    await fs.writeFile(htmlPath, renderPage({ title: values.title, bot: values.bot, createdAt: now, summary, body, format, questions, id }), { flag: 'wx' })
+    await fs.writeFile(htmlPath, renderPage({ title: values.title, bot: values.bot, createdAt: now, summary, body, format, questions, replyItem: values.kind === 'decision' && !questions ? values.item : undefined }), { flag: 'wx' })
   }
   const item = { id, bot: values.bot, kind: values.kind, title: values.title, summary, createdAt: now.toISOString(), ...(values.url ? { url: values.url } : { htmlPath }), ...(values.item ? { item: Number(values.item) } : {}), ...(questions ? { questions } : {}), ...(linkToken ? { linkToken } : {}), status: 'open', read: false }
   await fs.mkdir(dir, { recursive: true })

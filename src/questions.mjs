@@ -13,7 +13,7 @@ export function normalizeQuestions(input) {
     const at = `Question ${index + 1}`
     if (!question || typeof question !== 'object') throw new Error(`${at} must be an object`)
     const id = question.id === undefined ? String(index + 1) : question.id
-    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,40}$/.test(id) || ids.has(id)) throw new Error(`${at}: id must be unique letters, digits, - or _`)
+    if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,40}$/.test(id) || id in Object.prototype || ids.has(id)) throw new Error(`${at}: id must be unique letters, digits, - or _`)
     ids.add(id)
     const questionText = text(question.text, 500)
     if (!questionText) throw new Error(`${at}: text is required`)
@@ -41,16 +41,18 @@ const note = (value) => {
   return value.trim() || undefined
 }
 
+const own = (dictionary, key) => dictionary && typeof dictionary === 'object' && Object.hasOwn(dictionary, key) ? dictionary[key] : undefined
+
 export function normalizeAnswer(questions, input) {
   if (!input || typeof input !== 'object') throw new Error('Answer must be an object')
   const choices = {}, notes = {}
   for (const question of questions) {
-    const choice = input.choices?.[question.id]
+    const choice = own(input.choices, question.id)
     if (choice !== undefined && choice !== null && choice !== '') {
       if (!question.options.some((option) => option.id === choice)) throw new Error(`Unknown choice for question ${question.id}`)
       choices[question.id] = choice
     }
-    const text = note(input.notes?.[question.id])
+    const text = note(own(input.notes, question.id))
     if (text) notes[question.id] = text
   }
   const overall = note(input.note)
