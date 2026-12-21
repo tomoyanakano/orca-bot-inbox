@@ -1,0 +1,116 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { execFileSync, spawnSync } from 'node:child_process'
+import activate, { deactivate } from '../src/worker.mjs'
+import { normalizeAnswer, normalizeQuestions } from '../src/questions.mjs'
+
+const QUESTIONS = [
+  { id: 'range', text: '過去の分は、全期間を自動で取り込むか、期間を選ぶか', options: [{ label: '全期間を自動で取り込む', recommended: true }, { label: '接続するときに期間を選ぶ', description: '最初に一度だけ聞く' }], reason: '手間が少ない' },
+  { text: '通知はいつ送るか', options: [{ label: 'すぐ' }, { label: '朝にまとめて' }] }
+]
+
+test('questions get letter choices and are validated', () => {
+  const questions = normalizeQuestions(QUESTIONS)
+  assert.deepEqual(questions[0].options.map((o) => o.id), ['A', 'B'])
+  assert.equal(questions[0].options[0].recommended, true)
+  assert.equal(questions[1].id, '2')
+  assert.throws(() => normalizeQuestions([{ text: 'x', options: [{ label: 'only' }] }]), /2 to 10/)
+  assert.throws(() => normalizeQuestions([{ text: 'x', options: [{ label: 'a', recommended: true }, { label: 'b', recommended: true }] }]), /only one/)
+  assert.throws(() => normalizeQuestions([{ id: 'a', text: 'x', options: [{ label: 'a' }, { label: 'b' }] }, { id: 'a', text: 'y', options: [{ label: 'a' }, { label: 'b' }] }]), /unique/)
+  assert.throws(() => normalizeAnswer(questions, { choices: { range: 'Z' } }), /Unknown choice/)
+  assert.throws(() => normalizeAnswer(questions, { choices: {}, notes: { range: '  ' } }), /選択肢を選ぶか/)
+  assert.deepEqual(normalizeAnswer(questions, { choices: { range: 'B', other: 'A' }, notes: { 2: ' 後で ' }, note: '' }), { choices: { range: 'B' }, notes: { 2: '後で' } })
+})
+
+async function fakeOrca(dir) {
+  const bin = path.join(dir, 'bin'), log = path.join(dir, 'orca.log')
+  await import('node:fs/promises').then((fs) => fs.mkdir(bin))
+  await writeFile(path.join(bin, 'orca'), `#!/usr/bin/env node
+const fs = require('node:fs'), args = process.argv.slice(2)
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n')
+if (args[0] === 'agent' && process.env.FAKE_ORCA_FAIL) { console.log(JSON.stringify({ ok: false, error: { message: 'No agent here.' } })); process.exit(0) }
+console.log(JSON.stringify({ ok: true, result: args[0] === 'bot' ? { item: { number: 21, chat: { id: 'chat-1' } } } : {} }))
+`)
+  await chmod(path.join(bin, 'orca'), 0o755)
+  return { bin, calls: async () => (await readFile(log, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) }
+}
+
+test('CLI stores questions and the page offers radios with no recommendation preselected', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'bot-inbox-test-'))
+  try {
+    await writeFile(path.join(dir, 'q.json'), JSON.stringify(QUESTIONS))
+    await writeFile(path.join(dir, 'body.md'), '## 背景\n\n説明')
+    const args = ['bin/inbox-add.mjs', '--dir', dir, '--bot', 'Example', '--kind', 'decision', '--title', 'Import', '--summary', 'Choose.', '--item', '21', '--body-path', path.join(dir, 'body.md')]
+    const id = execFileSync(process.execPath, [...args, '--questions-path', path.join(dir, 'q.json')], { encoding: 'utf8' }).trim()
+    const item = JSON.parse(await readFile(path.join(dir, `${id}.json`), 'utf8'))
+    assert.deepEqual(item.questions, normalizeQuestions(QUESTIONS))
+    const page = await readFile(item.htmlPath, 'utf8')
+    assert.match(page, /<legend>問い 1\. 過去の分は/)
+    assert.match(page, /<input type="radio" name="choice:range" value="A"><span><strong>A<\/strong>: 全期間を自動で取り込む <span class="rec">おすすめ<\/span>/)
+    assert.doesNotMatch(page, /<input[^>]*checked/)
+    assert.match(page, /理由: 手間が少ない/)
+    assert.match(page, /<textarea name="note:range"/)
+    assert.match(page, /全体の質問・備考<textarea name="note"/)
+    await writeFile(path.join(dir, 'bad.json'), JSON.stringify([{ text: 'x', options: [] }]))
+    assert.match(spawnSync(process.execPath, [...args, '--questions-path', path.join(dir, 'bad.json')], { encoding: 'utf8' }).stderr, /--questions-path: Question 1: options/)
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('the page posts answers to the worker, which sends them to the item chat or shows why not', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'bot-inbox-test-')), fake = await fakeOrca(dir), oldPath = process.env.PATH
+  process.env.PATH = `${fake.bin}${path.delimiter}${oldPath}`
+  try {
+    await writeFile(path.join(dir, 'q.json'), JSON.stringify(QUESTIONS))
+    await writeFile(path.join(dir, 'body.md'), 'Body')
+    const id = execFileSync(process.execPath, ['bin/inbox-add.mjs', '--dir', dir, '--bot', 'Example', '--kind', 'decision', '--title', 'Import', '--summary', 'Choose.', '--item', '21', '--body-path', path.join(dir, 'body.md'), '--questions-path', path.join(dir, 'q.json')], { encoding: 'utf8' }).trim()
+    const handlers = new Map()
+    activate({ settings: { get: async () => dir }, log: () => {}, panels: { handle: (name, fn) => handlers.set(name, fn), post: () => {} } })
+    await handlers.get('inbox.open')({ id })
+    const pageUrl = (await fake.calls()).find((args) => args[0] === 'tab')[3]
+    assert.match(pageUrl, new RegExp(`^http://127\\.0\\.0\\.1:\\d+/items/${id}\\?token=`))
+    assert.match(await (await fetch(pageUrl)).text(), /答えを送る/)
+    const answerUrl = pageUrl.replace('?', '/answer?')
+    const post = (url, body) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    assert.equal((await post(answerUrl.replace(/token=.*/, 'token=wrong'), { choices: { range: 'A' } })).status, 404)
+    assert.equal((await fetch(answerUrl, { method: 'POST', body: '{}' })).status, 415)
+    assert.match((await (await post(answerUrl, { choices: {} })).json()).error, /選択肢を選ぶか/)
+
+    const sent = await (await post(answerUrl, { choices: { range: 'B' }, notes: { range: '1 年分で' }, note: '急ぎません' })).json()
+    assert.equal(sent.delivery.ok, true)
+    const send = (await fake.calls()).filter((args) => args[0] === 'agent').at(-1)
+    assert.deepEqual(send.slice(0, 3), ['agent', 'send', 'orca_session_id:chat-1'])
+    assert.match(send[3], /「Import」に答えました（項目 #21/)
+    assert.match(send[3], /問い 1\. 過去の分は、全期間を自動で取り込むか、期間を選ぶか\n答え: B: 接続するときに期間を選ぶ\n質問・備考: 1 年分で/)
+    assert.match(send[3], /問い 2\. 通知はいつ送るか\n答え: （選んでいない）/)
+    assert.match(send[3], /全体の質問・備考: 急ぎません/)
+    assert.ok((await fake.calls()).some((args) => args.join(' ') === 'bot item show 21 --json'))
+
+    process.env.FAKE_ORCA_FAIL = '1'
+    const failed = await handlers.get('inbox.answer')({ id, answer: { choices: { range: 'A' } } })
+    assert.deepEqual([failed.delivery.ok, failed.delivery.error], [false, 'No agent here.'])
+    const stored = await (await fetch(answerUrl)).json()
+    assert.deepEqual(stored.answer, { choices: { range: 'A' }, notes: {} })
+    const listed = (await handlers.get('inbox.list')()).items[0]
+    assert.equal(listed.status, 'answered')
+    assert.equal(listed.delivery.ok, false)
+  } finally { delete process.env.FAKE_ORCA_FAIL; process.env.PATH = oldPath; deactivate(); await rm(dir, { recursive: true, force: true }) }
+})
+
+test('answers without an item number are saved but not sent, and legacy questions cannot be answered', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'bot-inbox-test-'))
+  try {
+    await writeFile(path.join(dir, 'q.json'), JSON.stringify(QUESTIONS))
+    const id = execFileSync(process.execPath, ['bin/inbox-add.mjs', '--dir', dir, '--bot', 'Example', '--kind', 'report', '--title', 'R', '--summary', 'S', '--url', 'https://example.com', '--questions-path', path.join(dir, 'q.json')], { encoding: 'utf8' }).trim()
+    const handlers = new Map()
+    activate({ settings: { get: async () => dir }, log: () => {}, panels: { handle: (name, fn) => handlers.set(name, fn), post: () => {} } })
+    const result = await handlers.get('inbox.answer')({ id, answer: { note: 'メモ' } })
+    assert.deepEqual(result.answer, { choices: {}, notes: {}, note: 'メモ' })
+    assert.equal(result.delivery, undefined)
+    const entry = JSON.parse(await readFile(path.join(dir, `${id}.json`), 'utf8'))
+    await writeFile(path.join(dir, `${id}.json`), JSON.stringify({ ...entry, questions: [{ ask: 'Old', options: ['A'] }] }))
+    await assert.rejects(handlers.get('inbox.answer')({ id, answer: { note: 'x' } }), /no questions/)
+  } finally { deactivate(); await rm(dir, { recursive: true, force: true }) }
+})

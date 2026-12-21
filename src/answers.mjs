@@ -60,6 +60,7 @@ export function startAnswerServer({ page, status, submit, log }) {
     server.once('error', reject)
     server.listen(0, '127.0.0.1', () => resolve(server.address().port))
   })
+  ready.catch(() => {})
   server.on('error', (error) => log(`Inbox answer server failed: ${error.message}`))
   server.unref()
   return {

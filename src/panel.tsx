@@ -1,5 +1,6 @@
 import { atom, Badge, Button, Card, Callout, Heading, plugin, read, RelativeTime, Row, Select, set, Stack, Text, type PanelContext } from 'orca'
 import type { Item } from './protocol'
+import { AnswerForm, answerable } from './answer-form'
 
 const items = atom<Item[]>([])
 const selected = atom<string | null>(null)
@@ -43,10 +44,11 @@ export default function Panel() {
       {current.summary ? <Stack gap="xs">{current.summary.split(/\r?\n/).map((line, index) => <Text key={index}>{line}</Text>)}</Stack> : null}
       {current.item ? <Text size="xs" muted>{'Orca item #' + current.item}</Text> : null}
       <Row gap="xs" wrap>{current.url || current.htmlPath ? <Button tone="accent" icon="open-external" onPress={() => open(current)}>{current.url ? 'Open link' : 'Open HTML'}</Button> : null}{!current.read ? <Button size="sm" variant="ghost" onPress={() => change({ id: current.id, read: true })}>Mark read</Button> : null}{current.status !== 'done' ? <Button size="sm" variant="ghost" onPress={() => change({ id: current.id, status: 'done', read: true })}>Done</Button> : <Badge tone="success">Done</Badge>}</Row>
-      {current.kind === 'decision' && current.item ? <Callout tone="accent" title={'Reply on Orca item #' + current.item}>Open Needs you in Orca and reply to this item.</Callout> : null}
+      {answerable(current) ? <AnswerForm item={current} refresh={refresh} /> : null}
+      {current.kind === 'decision' && current.item && !answerable(current) ? <Callout tone="accent" title={'Reply on Orca item #' + current.item}>Open Needs you in Orca and reply to this item.</Callout> : null}
     </Stack> : <Stack gap="sm">
       <Select label="Filter" value={view} onChange={(value) => set(filter, value)} options={[{ value: 'all', label: 'All' }, { value: 'unread', label: 'Unread' }, { value: 'decision', label: 'Decisions' }, { value: 'report', label: 'Reports' }, { value: 'design', label: 'Designs' }]} />
-      {visible.map((item) => <Card key={item.id}><Stack gap="sm"><Row gap="xs" wrap><Badge tone={item.kind === 'decision' ? 'accent' : 'neutral'}>{label(item.kind)}</Badge>{!item.read ? <Badge tone="accent">Unread</Badge> : null}</Row><Button variant="ghost" onPress={() => selectItem(item)}>{item.title}</Button>{item.summary ? <Text>{item.summary.split(/\r?\n/)[0]}</Text> : null}{item.kind === 'decision' && item.item ? <Stack gap="xs"><Text tone="accent" weight="semibold">{'Reply on Orca item #' + item.item}</Text><Text size="xs" muted>Open Needs you in Orca and reply to this item.</Text></Stack> : null}<Row gap="xs"><Text muted>{item.bot} · </Text><RelativeTime at={Date.parse(item.createdAt)} muted /></Row></Stack></Card>)}
+      {visible.map((item) => <Card key={item.id}><Stack gap="sm"><Row gap="xs" wrap><Badge tone={item.kind === 'decision' ? 'accent' : 'neutral'}>{label(item.kind)}</Badge>{!item.read ? <Badge tone="accent">Unread</Badge> : null}</Row><Button variant="ghost" onPress={() => selectItem(item)}>{item.title}</Button>{item.summary ? <Text>{item.summary.split(/\r?\n/)[0]}</Text> : null}{answerable(item) ? <Text tone="accent" weight="semibold">{item.answeredAt ? `答えました（問い ${item.questions!.length} 件）` : `問いが ${item.questions!.length} 件あります。開いて答えてください`}</Text> : item.kind === 'decision' && item.item ? <Stack gap="xs"><Text tone="accent" weight="semibold">{'Reply on Orca item #' + item.item}</Text><Text size="xs" muted>Open Needs you in Orca and reply to this item.</Text></Stack> : null}<Row gap="xs"><Text muted>{item.bot} · </Text><RelativeTime at={Date.parse(item.createdAt)} muted /></Row></Stack></Card>)}
       {!visible.length ? <Text muted>No items</Text> : null}
     </Stack>}
   </Stack>

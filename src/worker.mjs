@@ -52,6 +52,8 @@ async function submitAnswer(dir, id, input) {
   if (item.item) await append(dir, id, { delivery: await deliver(item, answer) })
   return answerStatus(await load(dir, id))
 }
+// Only pages the CLI rendered are served: their bodies have no scripts, so nothing else on that origin can use the token.
+const formPage = (dir, item) => answerable(item.questions) && typeof item.htmlPath === 'string' && path.resolve(item.htmlPath).startsWith(path.join(dir, 'pages') + path.sep)
 const answerStatus = (item) => ({ answer: item.answer, answeredAt: item.answeredAt, delivery: item.delivery })
 async function startWatching(orca) {
   const version = ++generation
@@ -80,8 +82,8 @@ export default function activate(orca) {
   settingSubscription = orca.settings.onDidChange?.(() => { void ensureWatch().then(() => orca.panels.post('inbox.changed', {})) })
   answerServer = startAnswerServer({
     page: async (id) => {
-      const item = await load(await directory(orca), id)
-      if (!item.htmlPath || !answerable(item.questions)) throw new Error('No page with questions')
+      const dir = await directory(orca), item = await load(dir, id)
+      if (!formPage(dir, item)) throw new Error('No page with questions')
       return fs.readFile(item.htmlPath, 'utf8')
     },
     status: async (id) => answerStatus(await load(await directory(orca), id)),
@@ -117,7 +119,7 @@ export default function activate(orca) {
       if (!['https:', 'http:'].includes(url.protocol)) throw new Error('Only HTTP(S) URLs are supported')
     } else if (item.htmlPath) {
       await fs.access(item.htmlPath)
-      url = new URL(answerable(item.questions) ? await answerServer.url(item.id) : pathToFileURL(path.resolve(item.htmlPath)))
+      url = new URL(formPage(dir, item) ? await answerServer.url(item.id) : pathToFileURL(path.resolve(item.htmlPath)))
     } else throw new Error('No URL or HTML file')
     await run('orca', ['tab', 'create', '--url', url.href, '--focus', '--json'])
     return {}

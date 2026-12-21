@@ -6,7 +6,7 @@ import path from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import activate, { deactivate } from '../src/worker.mjs'
 
-test('decisions require an item and the CLI no longer accepts questions', async () => {
+test('decisions require an item and the CLI rejects unknown options', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'bot-inbox-test-'))
   try {
     const args = ['bin/inbox-add.mjs', '--dir', dir, '--bot', 'Example', '--kind', 'decision', '--title', 'Choice', '--summary', 'The choice.\nRecommendation.\nPlease decide.', '--url', 'https://example.com']

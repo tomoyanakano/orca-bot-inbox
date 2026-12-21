@@ -40,7 +40,7 @@ const CSS = `
   .rec { font-size:12px; font-weight:700; color:var(--ok); border:1px solid var(--ok); border-radius:999px; padding:0 8px; margin-left:6px; white-space:nowrap; }
   .reason { color:var(--muted); font-size:14px; margin:8px 10px; }
   .note { display:block; margin:10px 0 0; font-size:14px; color:var(--muted); font-weight:600; }
-  textarea { display:block; width:100%; min-height:64px; margin-top:4px; padding:8px 10px; font:15px/1.6 inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:8px; }
+  textarea { display:block; width:100%; min-height:64px; margin-top:4px; padding:8px 10px; font:inherit; font-size:15px; line-height:1.6; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:8px; }
   button { font:inherit; font-weight:700; color:#ffffff; background:var(--accent); border:0; border-radius:8px; padding:8px 20px; margin-top:14px; cursor:pointer; }
   button:disabled { opacity:.5; cursor:default; }
   #answer-status { margin:10px 0 0; }
@@ -147,7 +147,7 @@ form.addEventListener('submit', async (event) => {
 export function renderQuestions(questions) {
   const block = questions.map((question, index) => `  <fieldset>
     <legend>問い ${index + 1}. ${escapeHtml(question.text)}</legend>
-${question.options.map((option) => `    <label class="opt"><input type="radio" name="choice:${escapeHtml(question.id)}" value="${option.id}"><span><strong>${option.id}</strong>: ${escapeHtml(option.label)}${option.recommended ? '<span class="rec">おすすめ</span>' : ''}${option.description ? `<div class="desc">${escapeHtml(option.description)}</div>` : ''}</span></label>`).join('\n')}
+${question.options.map((option) => `    <label class="opt"><input type="radio" name="choice:${escapeHtml(question.id)}" value="${option.id}"><span><strong>${option.id}</strong>: ${escapeHtml(option.label)}${option.recommended ? ' <span class="rec">おすすめ</span>' : ''}${option.description ? `<div class="desc">${escapeHtml(option.description)}</div>` : ''}</span></label>`).join('\n')}
 ${question.reason ? `    <p class="reason">理由: ${escapeHtml(question.reason)}</p>\n` : ''}    <label class="note">質問・備考<textarea name="note:${escapeHtml(question.id)}" rows="2"></textarea></label>
   </fieldset>`).join('\n')
   return `<form class="questions" id="answers">
