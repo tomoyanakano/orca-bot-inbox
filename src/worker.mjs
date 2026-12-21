@@ -92,8 +92,8 @@ export default function activate(orca) {
     const now = Date.now()
     return {
       items: items.map((item) => {
-        const automation = known?.find((entry) => entry.id === item.automation)
-        return { ...item, past: isPast(item, now), stale: staleReason(item, known, now), ...(automation ? { automationName: automation.name } : {}) }
+        const automation = known?.find((entry) => entry.id === item.automation), stale = staleReason(item, known, now)
+        return { ...item, past: isPast(item, now), ...(stale ? { stale } : {}), ...(automation ? { automationName: automation.name } : {}) }
       }),
       errors
     }
