@@ -6,7 +6,7 @@ const sending = atom(false)
 const failure = atom('')
 
 // Older entries stored { ask, options: [string] }; those are shown as-is elsewhere, not answered here.
-export const answerable = (item: Item) => !!item.questions?.length && item.questions.every((q) => typeof q.text === 'string' && q.options.every((o) => typeof o === 'object' && o !== null))
+export const answerable = (item: Item) => !!item.questions?.length && item.questions.every((q) => typeof q?.text === 'string' && Array.isArray(q.options) && q.options.every((o) => typeof o === 'object' && o !== null))
 
 const empty: Answer = { choices: {}, notes: {}, note: '' }
 const draftOf = (item: Item) => read(drafts)[item.id] ?? item.answer ?? empty
