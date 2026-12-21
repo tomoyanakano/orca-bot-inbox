@@ -66,11 +66,23 @@ orca bot item set 123 --status needs-you --comment "Inbox のページで A・B�
 
 Pages from `--body-path` are served by the plugin on `127.0.0.1:47615` with a token kept in the entry, so the link keeps working after Orca restarts while the plugin is enabled. The plugin shows an "Inbox" status bar item; while it has one, Orca keeps the worker, and so the page server, running instead of stopping it when idle. For `--url` the link is that URL; for `--html-path` it is a `file://` URL.
 
-Each `<id>.json` contains `id`, `bot`, `kind`, `title`, `summary`, ISO `createdAt`, a URL or HTML path, optional numeric `item`, optional `questions`, `linkToken` for pages, `status`, and `read`; answers and their delivery are folded in from `.state/` as `answer`, `answeredAt` and `delivery`. Older entries without a summary remain readable. Updates are stored as immutable events in `.state/`; keep both together when backing up the inbox.
+Each `<id>.json` contains `id`, `bot`, `kind`, `title`, `summary`, ISO `createdAt`, a URL or HTML path, optional numeric `item`, optional `questions`, `linkToken` for pages, `status`, and `read`; Living entries also have `updatedAt` and optional `automation` and `staleAfterHours`; answers and their delivery are folded in from `.state/` as `answer`, `answeredAt` and `delivery`. Older entries without a summary remain readable. Updates are stored as immutable events in `.state/`; keep both together when backing up the inbox.
+
+### Living pages
+
+A page people keep coming back to (a morning board, a waiting list) is a Living page: one entry whose content each run replaces, at the same ID and link.
+
+```sh
+node bin/inbox-add.mjs --bot Work --kind living --key work-morning --title '朝のまとめ' --summary '今日の判断待ちは 3 件です。' --body-path board.md --automation b2be4103-df0c-46e5-ad2c-6d8e3c0a1b85
+```
+
+`--key` (lowercase letters, digits, `-`) names the page; its ID is `living-<key>`. The first call creates it and later calls with the same key replace its body, title and summary, so a bot run in a new chat needs no stored ID. Only the bot that created it can update it. Living pages need `--body-path` and take no questions; ask in a decision page and link it. `--automation <id>` names the Orca automation that refreshes it (full ID from `orca automations list`); without one, `--stale-after <hours>` sets when it counts as old. The page shows 持ち主, 最終更新 and 版, and each new version is unread again.
+
+The panel pins Living pages above the list with their last update. A page is marked 古い when its automation ran more than an hour ago without updating it, is more than two hours past its next run, is disabled or is gone, or (without an automation) when it is older than `--stale-after`. 片付ける takes it out of the pinned list; later updates are still stored but do not bring it back.
 
 ## Use
 
-Open Bot Inbox in the right sidebar. Each row shows the first two summary lines; pressing the title opens the link or page in Orca's browser and marks the entry read. Done on the row marks it finished. Questions are answered in the page.
+Open Bot Inbox in the right sidebar. Each row shows the first two summary lines; pressing the title opens the link or page in Orca's browser and marks the entry read. Done on the row marks it finished. Questions are answered in the page. Finished pages leave the list by rule and stay under the 過去 filter: Done at once, answered and delivered decisions after a day, read reports and designs three days after reading, and pages never read after 14 days. Unanswered questions and undelivered answers stay.
 
 Links and local HTML open in Orca's browser. HTML files may contain active content, so open files only from sources you trust. See [design](docs/design.md) for limitations.
 

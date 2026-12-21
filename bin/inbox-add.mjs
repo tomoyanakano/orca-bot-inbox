@@ -7,6 +7,7 @@ import { pageName, renderPage } from './inbox-page.mjs'
 import { normalizeQuestions } from '../src/questions.mjs'
 import { pageUrl } from '../src/link.mjs'
 import { pathToFileURL } from 'node:url'
+import { append, load } from '../src/state.mjs'
 
 try {
   const args = process.argv.slice(2), values = {}
@@ -14,15 +15,23 @@ try {
     if (!args[i].startsWith('--') || !args[i + 1]) throw new Error('Expected --name value pairs')
     values[args[i].slice(2)] = args[i + 1]
   }
-  const allowed = ['bot', 'kind', 'title', 'summary', 'url', 'html-path', 'body-path', 'item', 'dir', 'questions-path']
+  const allowed = ['bot', 'kind', 'title', 'summary', 'url', 'html-path', 'body-path', 'item', 'dir', 'questions-path', 'key', 'automation', 'stale-after']
   if (Object.keys(values).some((key) => !allowed.includes(key))) throw new Error('Unknown option')
-  if (!values.bot || !values.title || !values.summary?.trim() || !['decision', 'report', 'design'].includes(values.kind)) throw new Error('Required: --bot NAME --kind decision|report|design --title TITLE --summary SUMMARY')
+  if (!values.bot || !values.title || !values.summary?.trim() || !['decision', 'report', 'design', 'living'].includes(values.kind)) throw new Error('Required: --bot NAME --kind decision|report|design|living --title TITLE --summary SUMMARY')
   if (['url', 'html-path', 'body-path'].filter((key) => values[key]).length !== 1) throw new Error('Specify exactly one of --url, --html-path and --body-path')
   const format = values['body-path'] && ({ '.md': 'markdown', '.markdown': 'markdown', '.html': 'html', '.htm': 'html' })[path.extname(values['body-path']).toLowerCase()]
   if (values['body-path'] && !format) throw new Error('--body-path must end in .md or .html')
   if (values.url && !['https:', 'http:'].includes(new URL(values.url).protocol)) throw new Error('URL must use HTTP(S)')
   if (values.kind === 'decision' && !values.item) throw new Error('Decision requires --item')
   if (values.item && !/^[1-9][0-9]*$/.test(values.item)) throw new Error('Item must be a positive number')
+  const living = values.kind === 'living'
+  if (living) {
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(values.key ?? '')) throw new Error('Living requires --key of lowercase letters, digits and -')
+    if (!format) throw new Error('Living requires --body-path: its link must stay the same across updates')
+    if (values['questions-path']) throw new Error('Living pages take no questions; ask in a decision page and link it')
+    if (values.automation && !/^[a-zA-Z0-9_-]{1,80}$/.test(values.automation)) throw new Error('--automation must be an Orca automation ID')
+    if (values['stale-after'] && !/^[1-9][0-9]{0,3}$/.test(values['stale-after'])) throw new Error('--stale-after must be a number of hours')
+  } else if (values.key || values.automation || values['stale-after']) throw new Error('--key, --automation and --stale-after are only for --kind living')
   const configured = values.dir || process.env.ORCA_INBOX_DIR || '~/.orca/inbox'
   const dir = path.resolve(configured.startsWith('~/') ? path.join(os.homedir(), configured.slice(2)) : configured)
   if (values['questions-path'] && !format) throw new Error('--questions-path needs --body-path: questions are answered in the Inbox page')
@@ -31,20 +40,35 @@ try {
     try { questions = normalizeQuestions(JSON.parse(await fs.readFile(values['questions-path'], 'utf8'))) }
     catch (error) { throw new Error(`--questions-path: ${error.message}`) }
   }
-  const id = randomUUID(), now = new Date(), summary = values.summary.trim()
-  let htmlPath = values['html-path'] && path.resolve(values['html-path']), linkToken
+  const id = living ? `living-${values.key}` : randomUUID(), now = new Date(), summary = values.summary.trim()
+  const existing = living ? await load(dir, id).catch((error) => error.code === 'ENOENT' ? undefined : Promise.reject(error)) : undefined
+  if (existing && existing.bot !== values.bot) throw new Error(`${id} belongs to ${existing.bot}; only its owner can update it`)
+  const version = existing ? (existing.version ?? 1) + 1 : 1
+  const livingFields = living ? { updatedAt: now.toISOString(), ...(values.automation ? { automation: values.automation } : {}), ...(values['stale-after'] ? { staleAfterHours: Number(values['stale-after']) } : {}) } : {}
+  let htmlPath = values['html-path'] && path.resolve(values['html-path']), linkToken = existing?.linkToken
   if (format) {
-    linkToken = randomUUID()
+    linkToken ??= randomUUID()
     const body = await fs.readFile(values['body-path'], 'utf8')
-    htmlPath = path.join(dir, 'pages', pageName(id, now))
+    htmlPath = path.join(dir, 'pages', living ? `${id}-${now.getTime()}.html` : pageName(id, now))
     await fs.mkdir(path.dirname(htmlPath), { recursive: true })
-    await fs.writeFile(htmlPath, renderPage({ title: values.title, bot: values.bot, createdAt: now, summary, body, format, questions, replyItem: values.kind === 'decision' && !questions ? values.item : undefined }), { flag: 'wx' })
+    await fs.writeFile(htmlPath, renderPage({ title: values.title, bot: values.bot, createdAt: now, summary, body, format, questions, replyItem: values.kind === 'decision' && !questions ? values.item : undefined, version: living ? version : undefined }), { flag: 'wx' })
   }
-  const item = { id, bot: values.bot, kind: values.kind, title: values.title, summary, createdAt: now.toISOString(), ...(values.url ? { url: values.url } : { htmlPath }), ...(values.item ? { item: Number(values.item) } : {}), ...(questions ? { questions } : {}), ...(linkToken ? { linkToken } : {}), status: 'open', read: false }
-  await fs.mkdir(dir, { recursive: true })
-  const temp = path.join(dir, `.${id}.tmp`)
-  await fs.writeFile(temp, JSON.stringify(item, null, 2) + '\n', { flag: 'wx' })
-  await fs.rename(temp, path.join(dir, `${id}.json`))
+  if (existing) {
+    await append(dir, id, { content: { title: values.title, summary, htmlPath, ...livingFields, ...(values.item ? { item: Number(values.item) } : {}) }, read: false })
+    if (existing.status === 'done') console.error(`${id} was put away in the panel; it stays out of the list. Stop its automation if it is no longer needed.`)
+  } else {
+    const item = { id, bot: values.bot, kind: values.kind, title: values.title, summary, createdAt: now.toISOString(), ...livingFields, ...(values.url ? { url: values.url } : { htmlPath }), ...(values.item ? { item: Number(values.item) } : {}), ...(questions ? { questions } : {}), ...(linkToken ? { linkToken } : {}), status: 'open', read: false }
+    await fs.mkdir(dir, { recursive: true })
+    const temp = path.join(dir, `.${id}.${randomUUID()}.tmp`)
+    await fs.writeFile(temp, JSON.stringify(item, null, 2) + '\n', { flag: 'wx' })
+    if (!living) await fs.rename(temp, path.join(dir, `${id}.json`))
+    else {
+      // link, not rename: two first runs of the same Living key must not overwrite each other.
+      try { await fs.link(temp, path.join(dir, `${id}.json`)) }
+      catch (error) { throw error.code === 'EEXIST' ? new Error(`${id} was created at the same time; run again to update it`) : error }
+      finally { await fs.unlink(temp) }
+    }
+  }
   const link = linkToken ? pageUrl(id, linkToken) : values.url || pathToFileURL(htmlPath).href
   // Line 1 stays the ID for existing callers; line 3 is ready to paste into an Orca item comment.
   console.log(`${id}\n${link}\n[Bot Inbox で「${values.title.replace(/[[\]\\]/g, '\\$&')}」を開く](${link})`)

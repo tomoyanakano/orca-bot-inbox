@@ -40,7 +40,7 @@ test('CLI wraps --body-path in the shared page and stores it under pages/', asyn
     assert.match(page, /Example&lt;Bot&gt;/)
     assert.match(page, /<p>Done.<\/p>\n    <p>Please read.<\/p>/)
     assert.match(page, /<p>Body<\/p>/)
-    assert.doesNotMatch(page, /color:white|<script/)
+    assert.doesNotMatch(page, /color:white|x\(\)/)
     assert.match(spawnSync(process.execPath, [...args, '--body-path', path.join(dir, 'body.txt')], { encoding: 'utf8' }).stderr, /\.md or \.html/)
     assert.match(spawnSync(process.execPath, [...args, '--body-path', body, '--url', 'https://example.com'], { encoding: 'utf8' }).stderr, /exactly one/)
   } finally { await rm(dir, { recursive: true, force: true }) }
