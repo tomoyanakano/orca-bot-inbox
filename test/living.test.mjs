@@ -43,6 +43,27 @@ test('a Living key keeps one ID and link while each run replaces the page', asyn
   } finally { deactivate(); await rm(dir, { recursive: true, force: true }) }
 })
 
+test('a Living --html-path page is copied per version and served as is at the same link', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'bot-inbox-test-'))
+  try {
+    const source = path.join(dir, 'board.html')
+    const add = () => execFileSync(process.execPath, ['bin/inbox-add.mjs', '--dir', dir, '--bot', 'Work', '--kind', 'living', '--key', 'work-morning', '--title', '朝ボード', '--summary', 'テスト', '--html-path', source], { encoding: 'utf8' }).trim().split('\n')
+    await writeFile(source, '<html><head><style>body{color:red}</style></head><body>月曜</body></html>')
+    const first = add()
+    await writeFile(source, '<html><head><style>body{color:red}</style></head><body>火曜</body></html>')
+    assert.deepEqual(add(), first)
+    const handlers = new Map()
+    activate({ settings: { get: async () => dir }, log: () => {}, panels: { handle: (name, fn) => handlers.set(name, fn), post: () => {} } })
+    const [item] = (await handlers.get('inbox.list')()).items
+    assert.equal(item.version, 2)
+    assert.equal(path.dirname(item.htmlPath), path.join(dir, 'pages'))
+    const entry = JSON.parse(await readFile(path.join(dir, `${first[0]}.json`), 'utf8'))
+    assert.match(await readFile(entry.htmlPath, 'utf8'), /月曜/, 'the first version keeps its own copy')
+    const served = await fetch(first[1]).then((response) => response.text())
+    assert.equal(served, '<html><head><style>body{color:red}</style></head><body>火曜</body></html>')
+  } finally { deactivate(); await rm(dir, { recursive: true, force: true }) }
+})
+
 test('Living options are validated', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'bot-inbox-test-'))
   try {

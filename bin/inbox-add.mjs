@@ -27,7 +27,7 @@ try {
   const living = values.kind === 'living'
   if (living) {
     if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(values.key ?? '')) throw new Error('Living requires --key of lowercase letters, digits and -')
-    if (!format) throw new Error('Living requires --body-path: its link must stay the same across updates')
+    if (!format && !values['html-path']) throw new Error('Living requires --body-path or --html-path: its link must stay the same across updates')
     if (values['questions-path']) throw new Error('Living pages take no questions; ask in a decision page and link it')
     if (values.automation && !/^[a-zA-Z0-9_-]{1,80}$/.test(values.automation)) throw new Error('--automation must be an Orca automation ID')
     if (values['stale-after'] && !/^[1-9][0-9]{0,3}$/.test(values['stale-after'])) throw new Error('--stale-after must be a number of hours')
@@ -52,6 +52,13 @@ try {
     htmlPath = path.join(dir, 'pages', living ? `${id}-${now.getTime()}.html` : pageName(id, now))
     await fs.mkdir(path.dirname(htmlPath), { recursive: true })
     await fs.writeFile(htmlPath, renderPage({ title: values.title, bot: values.bot, createdAt: now, summary, body, format, questions, replyItem: values.kind === 'decision' && !questions ? values.item : undefined, version: living ? version : undefined }), { flag: 'wx' })
+  } else if (living) {
+    // The source is overwritten by its next run, so each version keeps its own copy, served as is.
+    linkToken ??= randomUUID()
+    const copy = path.join(dir, 'pages', `${id}-${now.getTime()}.html`)
+    await fs.mkdir(path.dirname(copy), { recursive: true })
+    await fs.copyFile(htmlPath, copy, fs.constants.COPYFILE_EXCL)
+    htmlPath = copy
   }
   if (existing) {
     await append(dir, id, { content: { title: values.title, summary, htmlPath, ...livingFields, ...(values.item ? { item: Number(values.item) } : {}) }, read: false })
