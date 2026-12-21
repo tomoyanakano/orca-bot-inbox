@@ -4,6 +4,7 @@ const CSS = `
     :root { --bg:#0d1117; --fg:#e6edf3; --muted:#9198a1; --line:#3d444d; --card:#151b23; --accent:#4493f8; --ask-bg:#272115; --ask-line:#9e6a03; --ok:#3fb950; --warn:#db6d28; }
   }
   * { box-sizing: border-box; }
+  img, svg { max-width:100%; height:auto; }
   body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.75 -apple-system,"Hiragino Sans",sans-serif; }
   main { max-width:760px; margin:0 auto; padding:32px 20px 64px; }
   h1 { font-size:24px; line-height:1.4; margin:0 0 6px; }
