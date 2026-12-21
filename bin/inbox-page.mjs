@@ -47,6 +47,9 @@ const CSS = `
   button.clear { color:var(--muted); background:none; border:1px solid var(--line); font-weight:600; font-size:13px; padding:2px 12px; margin:4px 10px 0; }
   .reply { margin:12px 0 0; font-weight:700; }
   #answer-status { margin:10px 0 0; }
+  main img { cursor:zoom-in; }
+  #zoom { position:fixed; inset:0; z-index:10; overflow:auto; background:rgba(0,0,0,.85); cursor:zoom-out; }
+  #zoom img { display:block; max-width:none; margin:24px auto; background:#fff; }
 `
 
 export const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -71,6 +74,17 @@ function inline(text) {
 }
 
 const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => inline(cell.trim()))
+const ZOOM = `document.addEventListener('click', (e) => {
+  const z = document.getElementById('zoom')
+  if (z) return z.remove()
+  if (e.target.tagName !== 'IMG' || !e.target.closest('main')) return
+  const box = document.createElement('div')
+  box.id = 'zoom'
+  box.append(Object.assign(document.createElement('img'), { src: e.target.src, alt: e.target.alt }))
+  document.body.append(box)
+})
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.getElementById('zoom')?.remove() })`
+
 const isTableRule = (line) => /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(line)
 
 // shortcut: no nested lists, emphasis with *, or block quotes; add them when bots need them.
@@ -194,6 +208,7 @@ ${summary.split('\n').filter((l) => l.trim()).map((l) => `    <p>${escapeHtml(l)
 ${replyItem ? `    <p class="reply">項目で答える（#${replyItem}）</p>\n` : ''}  </div>
 ${questions ? renderQuestions(questions) + '\n' : ''}${content}
 </main>
+<script>${ZOOM}</script>
 </body>
 </html>
 `
