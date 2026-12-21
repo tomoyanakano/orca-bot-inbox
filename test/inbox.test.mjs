@@ -1,3 +1,4 @@
+import './free-port.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -6,14 +7,16 @@ import path from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import activate, { deactivate } from '../src/worker.mjs'
 
-test('decisions require an item and the CLI no longer accepts questions', async () => {
+test('decisions require an item and the CLI rejects unknown options', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'bot-inbox-test-'))
   try {
     const args = ['bin/inbox-add.mjs', '--dir', dir, '--bot', 'Example', '--kind', 'decision', '--title', 'Choice', '--summary', 'The choice.\nRecommendation.\nPlease decide.', '--url', 'https://example.com']
     assert.match(spawnSync(process.execPath, args, { encoding: 'utf8' }).stderr, /requires --item/)
     assert.match(spawnSync(process.execPath, [...args, '--item', '0'], { encoding: 'utf8' }).stderr, /positive number/)
     assert.match(spawnSync(process.execPath, [...args, '--item', '12', '--questions', '[]'], { encoding: 'utf8' }).stderr, /Unknown option/)
-    const id = execFileSync(process.execPath, [...args, '--item', '12'], { encoding: 'utf8' }).trim()
+    const [id, link, markdown] = execFileSync(process.execPath, [...args, '--item', '12'], { encoding: 'utf8' }).trim().split('\n')
+    assert.equal(link, 'https://example.com')
+    assert.equal(markdown, '[Bot Inbox で「Choice」を開く](https://example.com)')
     const item = JSON.parse(await readFile(path.join(dir, `${id}.json`), 'utf8'))
     assert.equal(item.item, 12)
     assert.equal(item.summary, 'The choice.\nRecommendation.\nPlease decide.')
@@ -25,7 +28,7 @@ test('decisions require an item and the CLI no longer accepts questions', async 
 test('worker reads legacy items and persists read and done without delivery', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'bot-inbox-test-'))
   try {
-    const id = execFileSync(process.execPath, ['bin/inbox-add.mjs', '--dir', dir, '--bot', 'Example', '--kind', 'report', '--title', 'Report', '--summary', 'Report summary', '--url', 'https://example.com'], { encoding: 'utf8' }).trim()
+    const id = execFileSync(process.execPath, ['bin/inbox-add.mjs', '--dir', dir, '--bot', 'Example', '--kind', 'report', '--title', 'Report', '--summary', 'Report summary', '--url', 'https://example.com'], { encoding: 'utf8' }).split('\n')[0]
     const entry = JSON.parse(await readFile(path.join(dir, `${id}.json`), 'utf8'))
     delete entry.summary
     await writeFile(path.join(dir, `${id}.json`), JSON.stringify({ ...entry, questions: [{ ask: 'Old question', options: ['A'] }], delivery: 'failed: offline' }))

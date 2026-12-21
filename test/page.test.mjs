@@ -31,7 +31,7 @@ test('CLI wraps --body-path in the shared page and stores it under pages/', asyn
     const body = path.join(dir, 'body.html')
     await writeFile(body, '<p style="color:white">Body</p><script>x()</script>')
     const args = ['bin/inbox-add.mjs', '--dir', dir, '--bot', 'Example<Bot>', '--kind', 'report', '--title', 'Report', '--summary', 'Done.\nPlease read.']
-    const id = execFileSync(process.execPath, [...args, '--body-path', body], { encoding: 'utf8' }).trim()
+    const id = execFileSync(process.execPath, [...args, '--body-path', body], { encoding: 'utf8' }).split('\n')[0]
     const item = JSON.parse(await readFile(path.join(dir, `${id}.json`), 'utf8'))
     assert.match(item.htmlPath, new RegExp(`^${dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/pages/\\d{8}-${id.slice(0, 8)}\\.html$`))
     const page = await readFile(item.htmlPath, 'utf8')
