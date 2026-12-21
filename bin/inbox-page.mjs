@@ -186,7 +186,7 @@ ${block}
 <script>${SCRIPT}</script>`
 }
 
-export function renderPage({ title, bot, createdAt, summary, body, format, questions, replyItem }) {
+export function renderPage({ title, bot, createdAt, summary, body, format, questions, replyItem, version }) {
   const date = new Date(createdAt)
   const when = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
   const content = sanitizeFragment(format === 'markdown' ? markdownToHtml(body) : body)
@@ -201,9 +201,9 @@ export function renderPage({ title, bot, createdAt, summary, body, format, quest
 <body>
 <main>
   <h1>${escapeHtml(title)}</h1>
-  <div class="meta">${escapeHtml(bot)} · ${when}</div>
+  <div class="meta">${version ? `持ち主 ${escapeHtml(bot)} · 最終更新 ${when} · 版 ${version}` : `${escapeHtml(bot)} · ${when}`}</div>
   <div class="ask">
-    <div class="label">結論と、してほしいこと</div>
+    <div class="label">${version ? 'いまの要点' : '結論と、してほしいこと'}</div>
 ${summary.split('\n').filter((l) => l.trim()).map((l) => `    <p>${escapeHtml(l)}</p>`).join('\n')}
 ${replyItem ? `    <p class="reply">項目で答える（#${replyItem}）</p>\n` : ''}  </div>
 ${questions ? renderQuestions(questions) + '\n' : ''}${content}

@@ -7,42 +7,24 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { deliver, startAnswerServer } from './answers.mjs'
 import { answerable, normalizeAnswer } from './questions.mjs'
+import { append, load, statePath } from './state.mjs'
+import { isPast, staleReason } from './lifecycle.mjs'
 
 const run = promisify(execFile)
 let watcher, timer, settingSubscription, answerServer
 let generation = 0
+let automationCache
+// One `orca automations list` per minute is enough to tell whether a Living page missed its run.
+async function automations() {
+  if (automationCache && Date.now() - automationCache.at < 60_000) return automationCache.list
+  const list = await run('orca', ['automations', 'list', '--json']).then(({ stdout }) => JSON.parse(stdout).result?.automations, () => undefined)
+  automationCache = { at: Date.now(), list: Array.isArray(list) ? list : undefined }
+  return automationCache.list
+}
 const directory = async (orca) => {
   const configured = await orca.settings.get('inboxDirectory')
   const value = typeof configured === 'string' && configured.trim() ? configured.trim() : '~/.orca/inbox'
   return path.resolve(value === '~' ? os.homedir() : value.startsWith('~/') ? path.join(os.homedir(), value.slice(2)) : value)
-}
-const validId = (id) => typeof id === 'string' && /^[a-zA-Z0-9_-]+$/.test(id)
-const entryPath = (dir, id) => {
-  if (!validId(id)) throw new Error('Invalid item ID')
-  return path.join(dir, `${id}.json`)
-}
-const statePath = (dir) => path.join(dir, '.state')
-async function load(dir, id) {
-  const item = JSON.parse(await fs.readFile(entryPath(dir, id), 'utf8'))
-  if (item.id !== id) throw new Error('ID does not match filename')
-  const stateDir = statePath(dir)
-  const files = await fs.readdir(stateDir).catch((error) => error.code === 'ENOENT' ? [] : Promise.reject(error))
-  for (const name of files.filter((name) => name.startsWith(`${id}.`) && name.endsWith('.json')).sort()) {
-    const event = JSON.parse(await fs.readFile(path.join(stateDir, name), 'utf8'))
-    if (event.read !== undefined) item.read = event.read
-    if (event.status !== undefined) item.status = event.status
-    if (event.answer !== undefined) { item.answer = event.answer; item.answeredAt = event.answeredAt; item.answerId = event.answerId; delete item.delivery }
-    if (event.delivery !== undefined && event.delivery.answerId === item.answerId) item.delivery = event.delivery
-  }
-  return item
-}
-async function append(dir, id, event) {
-  const stateDir = statePath(dir)
-  await fs.mkdir(stateDir, { recursive: true })
-  const name = `${id}.${String(Date.now()).padStart(16, '0')}.${randomUUID()}`
-  const temp = path.join(stateDir, `${name}.tmp`)
-  await fs.writeFile(temp, JSON.stringify(event) + '\n', { flag: 'wx' })
-  await fs.rename(temp, path.join(stateDir, `${name}.json`))
 }
 async function submitAnswer(dir, id, input) {
   const item = await load(dir, id)
@@ -79,7 +61,7 @@ export function deactivate() {
   watcher?.forEach((entry) => entry.close())
   settingSubscription?.dispose()
   answerServer?.close()
-  watcher = answerServer = undefined
+  watcher = answerServer = automationCache = undefined
 }
 export default function activate(orca) {
   const ensureWatch = () => startWatching(orca).catch((error) => orca.log(`Inbox watch failed: ${error.message}`))
@@ -106,11 +88,19 @@ export default function activate(orca) {
       catch (error) { errors.push(`${name}: ${error.message}`) }
     }
     items.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
-    return { items, errors }
+    const known = items.some((item) => item.kind === 'living' && item.automation) ? await automations() : undefined
+    const now = Date.now()
+    return {
+      items: items.map((item) => {
+        const automation = known?.find((entry) => entry.id === item.automation)
+        return { ...item, past: isPast(item, now), stale: staleReason(item, known, now), ...(automation ? { automationName: automation.name } : {}) }
+      }),
+      errors
+    }
   })
   orca.panels.handle('inbox.change', async (input) => {
     const dir = await directory(orca), item = await load(dir, input.id), event = {}
-    if (input.read !== undefined) event.read = Boolean(input.read)
+    if (input.read !== undefined) { event.read = Boolean(input.read); if (event.read) event.readAt = new Date().toISOString() }
     if (input.status && ['open', 'answered', 'done'].includes(input.status)) event.status = input.status
     await append(dir, item.id, event)
     return { item: await load(dir, item.id) }

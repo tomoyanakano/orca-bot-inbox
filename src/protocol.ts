@@ -3,7 +3,7 @@ export type Question = { id: string; text: string; options: Option[]; reason?: s
 export type Answer = { choices: Record<string, string>; notes: Record<string, string>; note?: string }
 export type Delivery = { ok: boolean; at: string; error?: string; answerId?: string }
 export type AnswerStatus = { answer?: Answer; answeredAt?: string; delivery?: Delivery }
-export type Item = { id: string; bot: string; kind: string; title: string; summary?: string; createdAt: string; url?: string; htmlPath?: string; item?: number; status: string; read?: boolean; questions?: Question[] } & AnswerStatus
+export type Item = { id: string; bot: string; kind: string; title: string; summary?: string; createdAt: string; url?: string; htmlPath?: string; item?: number; status: string; read?: boolean; readAt?: string; questions?: Question[]; updatedAt?: string; version?: number; automation?: string; automationName?: string; staleAfterHours?: number; stale?: string; past?: boolean } & AnswerStatus
 declare module 'orca' {
   interface PluginRequests {
     'inbox.list': { output: { items: Item[]; errors: string[] } }
