@@ -47,3 +47,27 @@ test('rows show two summary lines, open the page directly and mark done without 
   assert.equal(panel.findAll({ type: 'Button', text: 'Done' }).length, 2)
   assert.deepEqual(panel.errors, [])
 })
+
+test('Living pages are pinned above the list with their last update, and past pages wait under 過去', async () => {
+  const entries: Item[] = [
+    { id: 'r', bot: 'Bot', kind: 'report', title: 'Fresh report', summary: 'New', createdAt: '2026-12-20T00:00:00Z', status: 'open', read: false, past: false },
+    { id: 'old', bot: 'Bot', kind: 'report', title: 'Old report', summary: 'Old', createdAt: '2026-12-01T00:00:00Z', status: 'open', read: true, past: true },
+    { id: 'living-work-morning', bot: 'Work', kind: 'living', title: '朝のまとめ', summary: '判断待ちは 3 件', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-21T08:31:00Z', automationName: '朝のまとめ', htmlPath: '/tmp/l.html', status: 'open', read: false, stale: '最後の実行で更新されていません', past: false }
+  ]
+  const host = mockHost({ requests: { 'inbox.list': () => ({ items: entries, errors: [] }) } })
+  panel = await mount(panelModule, { host })
+  const buttons = panel.findAll({ type: 'Button' }).map((button) => button.text)
+  assert.ok(buttons.indexOf('朝のまとめ') < buttons.indexOf('Fresh report'), 'Living comes first')
+  assert.ok(panel.find({ text: '見続けるページ' }))
+  assert.ok(panel.find({ text: '新しい版' }))
+  assert.ok(panel.find({ text: '古い' }))
+  assert.ok(panel.find({ text: '最後の実行で更新されていません' }))
+  assert.ok(panel.find({ text: 'Work · 朝のまとめ · 最終更新' }))
+  assert.equal(panel.find({ type: 'Button', text: 'Old report' }), null)
+
+  await panel.select({ type: 'Select' }, 'past')
+  assert.ok(panel.find({ type: 'Button', text: 'Old report' }))
+  assert.equal(panel.find({ type: 'Button', text: 'Fresh report' }), null)
+  assert.equal(panel.find({ text: '見続けるページ' }), null)
+  assert.deepEqual(panel.errors, [])
+})
