@@ -5,9 +5,11 @@ import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { deliver, startAnswerServer } from './answers.mjs'
+import { answerable, normalizeAnswer } from './questions.mjs'
 
 const run = promisify(execFile)
-let watcher, timer, settingSubscription
+let watcher, timer, settingSubscription, answerServer
 let generation = 0
 const directory = async (orca) => {
   const configured = await orca.settings.get('inboxDirectory')
@@ -29,6 +31,8 @@ async function load(dir, id) {
     const event = JSON.parse(await fs.readFile(path.join(stateDir, name), 'utf8'))
     if (event.read !== undefined) item.read = event.read
     if (event.status !== undefined) item.status = event.status
+    if (event.answer !== undefined) { item.answer = event.answer; item.answeredAt = event.answeredAt; delete item.delivery }
+    if (event.delivery !== undefined) item.delivery = event.delivery
   }
   return item
 }
@@ -40,6 +44,15 @@ async function append(dir, id, event) {
   await fs.writeFile(temp, JSON.stringify(event) + '\n', { flag: 'wx' })
   await fs.rename(temp, path.join(stateDir, `${name}.json`))
 }
+async function submitAnswer(dir, id, input) {
+  const item = await load(dir, id)
+  if (!answerable(item.questions)) throw new Error('This item has no questions to answer')
+  const answer = normalizeAnswer(item.questions, input), answeredAt = new Date().toISOString()
+  await append(dir, id, { answer, answeredAt, status: 'answered' })
+  if (item.item) await append(dir, id, { delivery: await deliver(item, answer) })
+  return answerStatus(await load(dir, id))
+}
+const answerStatus = (item) => ({ answer: item.answer, answeredAt: item.answeredAt, delivery: item.delivery })
 async function startWatching(orca) {
   const version = ++generation
   const dir = await directory(orca)
@@ -59,11 +72,23 @@ export function deactivate() {
   clearTimeout(timer)
   watcher?.forEach((entry) => entry.close())
   settingSubscription?.dispose()
-  watcher = undefined
+  answerServer?.close()
+  watcher = answerServer = undefined
 }
 export default function activate(orca) {
   const ensureWatch = () => startWatching(orca).catch((error) => orca.log(`Inbox watch failed: ${error.message}`))
   settingSubscription = orca.settings.onDidChange?.(() => { void ensureWatch().then(() => orca.panels.post('inbox.changed', {})) })
+  answerServer = startAnswerServer({
+    page: async (id) => {
+      const item = await load(await directory(orca), id)
+      if (!item.htmlPath || !answerable(item.questions)) throw new Error('No page with questions')
+      return fs.readFile(item.htmlPath, 'utf8')
+    },
+    status: async (id) => answerStatus(await load(await directory(orca), id)),
+    submit: async (id, input) => submitAnswer(await directory(orca), id, input),
+    log: orca.log
+  })
+  orca.panels.handle('inbox.answer', async ({ id, answer }) => submitAnswer(await directory(orca), id, answer))
   orca.panels.handle('inbox.list', async () => {
     const dir = await directory(orca)
     if (!watcher) await ensureWatch()
@@ -92,7 +117,7 @@ export default function activate(orca) {
       if (!['https:', 'http:'].includes(url.protocol)) throw new Error('Only HTTP(S) URLs are supported')
     } else if (item.htmlPath) {
       await fs.access(item.htmlPath)
-      url = pathToFileURL(path.resolve(item.htmlPath))
+      url = new URL(answerable(item.questions) ? await answerServer.url(item.id) : pathToFileURL(path.resolve(item.htmlPath)))
     } else throw new Error('No URL or HTML file')
     await run('orca', ['tab', 'create', '--url', url.href, '--focus', '--json'])
     return {}

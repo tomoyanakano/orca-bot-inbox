@@ -30,6 +30,20 @@ const CSS = `
   code { font:13px ui-monospace,Menlo,monospace; background:var(--card); padding:1px 5px; border-radius:4px; }
   pre { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; overflow:auto; }
   pre code { padding:0; background:none; }
+  .questions { margin:0 0 32px; }
+  fieldset { border:1px solid var(--line); border-radius:10px; padding:14px 18px; margin:0 0 16px; }
+  legend { font-weight:700; padding:0 6px; }
+  .opt { display:flex; gap:10px; align-items:flex-start; padding:8px 10px; border-radius:8px; cursor:pointer; }
+  .opt:hover { background:var(--card); }
+  .opt input { margin-top:7px; accent-color:var(--accent); }
+  .opt .desc { color:var(--muted); font-size:14px; }
+  .rec { font-size:12px; font-weight:700; color:var(--ok); border:1px solid var(--ok); border-radius:999px; padding:0 8px; margin-left:6px; white-space:nowrap; }
+  .reason { color:var(--muted); font-size:14px; margin:8px 10px; }
+  .note { display:block; margin:10px 0 0; font-size:14px; color:var(--muted); font-weight:600; }
+  textarea { display:block; width:100%; min-height:64px; margin-top:4px; padding:8px 10px; font:15px/1.6 inherit; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:8px; }
+  button { font:inherit; font-weight:700; color:#ffffff; background:var(--accent); border:0; border-radius:8px; padding:8px 20px; margin-top:14px; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  #answer-status { margin:10px 0 0; }
 `
 
 export const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -92,7 +106,61 @@ export function markdownToHtml(markdown) {
 const pad = (n) => String(n).padStart(2, '0')
 export const pageName = (id, date) => `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${id.slice(0, 8)}.html`
 
-export function renderPage({ title, bot, createdAt, summary, body, format }) {
+// The worker serves the page at /items/<id>?token=... and accepts the answer next to it; a file:// copy cannot send.
+const SCRIPT = `
+const form = document.getElementById('answers'), status = document.getElementById('answer-status'), button = form.querySelector('button')
+const say = (text, tone) => { status.textContent = text; status.className = tone || '' }
+const url = location.pathname.replace(/\\/$/, '') + '/answer' + location.search
+const sendable = location.protocol === 'http:' && new URLSearchParams(location.search).has('token')
+if (!sendable) { button.disabled = true; say('このページからは送れません。Orca の Bot Inbox パネルから開き直すか、パネルで答えてください。', 'warn') }
+const show = (result) => {
+  if (!result.answeredAt) return
+  if (result.delivery?.ok) say('送りました。bot に届いています（' + new Date(result.delivery.at).toLocaleString() + '）。直して送り直すこともできます。', 'ok')
+  else if (result.delivery) say('答えは保存しましたが、bot に届けられませんでした: ' + result.delivery.error + ' もう一度「答えを送る」を押すと送り直します。', 'warn')
+  else say('答えは保存しました。項目番号がないため bot には届きません。', 'warn')
+}
+if (sendable) fetch(url).then((r) => r.ok ? r.json() : null).then((result) => {
+  if (!result?.answer) return
+  for (const [id, value] of Object.entries(result.answer.choices)) { const input = form.querySelector('input[name="choice:' + CSS.escape(id) + '"][value="' + CSS.escape(value) + '"]'); if (input) input.checked = true }
+  for (const [id, value] of Object.entries(result.answer.notes)) { const area = form.querySelector('textarea[name="note:' + CSS.escape(id) + '"]'); if (area) area.value = value }
+  form.querySelector('textarea[name="note"]').value = result.answer.note || ''
+  show(result)
+}).catch(() => {})
+form.addEventListener('submit', async (event) => {
+  event.preventDefault()
+  const answer = { choices: {}, notes: {}, note: '' }
+  for (const [name, value] of new FormData(form)) {
+    if (name === 'note') answer.note = value
+    else if (name.startsWith('choice:')) answer.choices[name.slice(7)] = value
+    else if (name.startsWith('note:')) answer.notes[name.slice(5)] = value
+  }
+  button.disabled = true; say('送っています…')
+  try {
+    const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(answer) })
+    const result = await response.json()
+    if (!response.ok) say('送れませんでした: ' + result.error, 'warn'); else show(result)
+  } catch (error) { say('送れませんでした。Orca が動いているか確かめてください: ' + error.message, 'warn') }
+  finally { button.disabled = false }
+})
+`
+
+export function renderQuestions(questions) {
+  const block = questions.map((question, index) => `  <fieldset>
+    <legend>問い ${index + 1}. ${escapeHtml(question.text)}</legend>
+${question.options.map((option) => `    <label class="opt"><input type="radio" name="choice:${escapeHtml(question.id)}" value="${option.id}"><span><strong>${option.id}</strong>: ${escapeHtml(option.label)}${option.recommended ? '<span class="rec">おすすめ</span>' : ''}${option.description ? `<div class="desc">${escapeHtml(option.description)}</div>` : ''}</span></label>`).join('\n')}
+${question.reason ? `    <p class="reason">理由: ${escapeHtml(question.reason)}</p>\n` : ''}    <label class="note">質問・備考<textarea name="note:${escapeHtml(question.id)}" rows="2"></textarea></label>
+  </fieldset>`).join('\n')
+  return `<form class="questions" id="answers">
+  <h2>決めてほしいこと</h2>
+${block}
+  <label class="note">全体の質問・備考<textarea name="note" rows="3"></textarea></label>
+  <button type="submit">答えを送る</button>
+  <p id="answer-status" role="status"></p>
+</form>
+<script>${SCRIPT}</script>`
+}
+
+export function renderPage({ title, bot, createdAt, summary, body, format, questions }) {
   const date = new Date(createdAt)
   const when = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
   const content = sanitizeFragment(format === 'markdown' ? markdownToHtml(body) : body)
@@ -112,7 +180,7 @@ export function renderPage({ title, bot, createdAt, summary, body, format }) {
     <div class="label">結論と、してほしいこと</div>
 ${summary.split('\n').filter((l) => l.trim()).map((l) => `    <p>${escapeHtml(l)}</p>`).join('\n')}
   </div>
-${content}
+${questions ? renderQuestions(questions) + '\n' : ''}${content}
 </main>
 </body>
 </html>
