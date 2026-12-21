@@ -53,7 +53,7 @@ async function submitAnswer(dir, id, input) {
   return answerStatus(await load(dir, id))
 }
 // Only pages the CLI rendered are served: their bodies have no scripts, so nothing else on that origin can use the token.
-const formPage = (dir, item) => answerable(item.questions) && typeof item.htmlPath === 'string' && path.resolve(item.htmlPath).startsWith(path.join(dir, 'pages') + path.sep)
+const servedPage = (dir, item) => typeof item.htmlPath === 'string' && path.resolve(item.htmlPath).startsWith(path.join(dir, 'pages') + path.sep)
 const answerStatus = (item) => ({ answer: item.answer, answeredAt: item.answeredAt, delivery: item.delivery })
 async function startWatching(orca) {
   const version = ++generation
@@ -81,9 +81,10 @@ export default function activate(orca) {
   const ensureWatch = () => startWatching(orca).catch((error) => orca.log(`Inbox watch failed: ${error.message}`))
   settingSubscription = orca.settings.onDidChange?.(() => { void ensureWatch().then(() => orca.panels.post('inbox.changed', {})) })
   answerServer = startAnswerServer({
+    allowed: async (id, token) => (await load(await directory(orca), id)).linkToken === token,
     page: async (id) => {
       const dir = await directory(orca), item = await load(dir, id)
-      if (!formPage(dir, item)) throw new Error('No page with questions')
+      if (!servedPage(dir, item)) throw new Error('No Inbox page')
       return fs.readFile(item.htmlPath, 'utf8')
     },
     status: async (id) => answerStatus(await load(await directory(orca), id)),
@@ -119,7 +120,7 @@ export default function activate(orca) {
       if (!['https:', 'http:'].includes(url.protocol)) throw new Error('Only HTTP(S) URLs are supported')
     } else if (item.htmlPath) {
       await fs.access(item.htmlPath)
-      url = new URL(formPage(dir, item) ? await answerServer.url(item.id) : pathToFileURL(path.resolve(item.htmlPath)))
+      url = new URL(servedPage(dir, item) ? await answerServer.url(item.id, item.linkToken) : pathToFileURL(path.resolve(item.htmlPath)))
     } else throw new Error('No URL or HTML file')
     await run('orca', ['tab', 'create', '--url', url.href, '--focus', '--json'])
     return {}

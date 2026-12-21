@@ -1,3 +1,4 @@
+import './free-port.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -44,7 +45,7 @@ test('CLI stores questions and the page offers radios with no recommendation pre
     await writeFile(path.join(dir, 'q.json'), JSON.stringify(QUESTIONS))
     await writeFile(path.join(dir, 'body.md'), '## 背景\n\n説明')
     const args = ['bin/inbox-add.mjs', '--dir', dir, '--bot', 'Example', '--kind', 'decision', '--title', 'Import', '--summary', 'Choose.', '--item', '21', '--body-path', path.join(dir, 'body.md')]
-    const id = execFileSync(process.execPath, [...args, '--questions-path', path.join(dir, 'q.json')], { encoding: 'utf8' }).trim()
+    const id = execFileSync(process.execPath, [...args, '--questions-path', path.join(dir, 'q.json')], { encoding: 'utf8' }).split('\n')[0]
     const item = JSON.parse(await readFile(path.join(dir, `${id}.json`), 'utf8'))
     assert.deepEqual(item.questions, normalizeQuestions(QUESTIONS))
     const page = await readFile(item.htmlPath, 'utf8')
@@ -65,13 +66,19 @@ test('the page posts answers to the worker, which sends them to the item chat or
   try {
     await writeFile(path.join(dir, 'q.json'), JSON.stringify(QUESTIONS))
     await writeFile(path.join(dir, 'body.md'), 'Body')
-    const id = execFileSync(process.execPath, ['bin/inbox-add.mjs', '--dir', dir, '--bot', 'Example', '--kind', 'decision', '--title', 'Import', '--summary', 'Choose.', '--item', '21', '--body-path', path.join(dir, 'body.md'), '--questions-path', path.join(dir, 'q.json')], { encoding: 'utf8' }).trim()
+    const [id, pageUrl, markdown] = execFileSync(process.execPath, ['bin/inbox-add.mjs', '--dir', dir, '--bot', 'Example', '--kind', 'decision', '--title', 'Import [v2]', '--summary', 'Choose.', '--item', '21', '--body-path', path.join(dir, 'body.md'), '--questions-path', path.join(dir, 'q.json')], { encoding: 'utf8' }).trim().split('\n')
+    const { linkToken } = JSON.parse(await readFile(path.join(dir, `${id}.json`), 'utf8'))
+    assert.equal(pageUrl, `http://127.0.0.1:${process.env.ORCA_INBOX_PORT}/items/${id}?token=${linkToken}`)
+    assert.equal(markdown, `[Bot Inbox で「Import \\[v2\\]」を開く](${pageUrl})`)
     const handlers = new Map()
-    activate({ settings: { get: async () => dir }, log: () => {}, panels: { handle: (name, fn) => handlers.set(name, fn), post: () => {} } })
+    const start = () => activate({ settings: { get: async () => dir }, log: () => {}, panels: { handle: (name, fn) => handlers.set(name, fn), post: () => {} } })
+    start()
     await handlers.get('inbox.open')({ id })
-    const pageUrl = (await fake.calls()).find((args) => args[0] === 'tab')[3]
-    assert.match(pageUrl, new RegExp(`^http://127\\.0\\.0\\.1:\\d+/items/${id}\\?token=`))
+    assert.equal((await fake.calls()).find((args) => args[0] === 'tab')[3], pageUrl)
     assert.match(await (await fetch(pageUrl)).text(), /答えを送る/)
+    deactivate()
+    start()
+    assert.match(await (await fetch(pageUrl)).text(), /答えを送る/, 'the pasted link survives a worker restart')
     const answerUrl = pageUrl.replace('?', '/answer?')
     const post = (url, body) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     assert.equal((await post(answerUrl.replace(/token=.*/, 'token=wrong'), { choices: { range: 'A' } })).status, 404)
@@ -82,7 +89,7 @@ test('the page posts answers to the worker, which sends them to the item chat or
     assert.equal(sent.delivery.ok, true)
     const send = (await fake.calls()).filter((args) => args[0] === 'agent').at(-1)
     assert.deepEqual(send.slice(0, 3), ['agent', 'send', 'orca_session_id:chat-1'])
-    assert.match(send[3], /「Import」に答えました（項目 #21/)
+    assert.match(send[3], /「Import \[v2\]」に答えました（項目 #21/)
     assert.match(send[3], /問い 1\. 過去の分は、全期間を自動で取り込むか、期間を選ぶか\n答え: B: 接続するときに期間を選ぶ\n質問・備考: 1 年分で/)
     assert.match(send[3], /問い 2\. 通知はいつ送るか\n答え: （選んでいない）/)
     assert.match(send[3], /全体の質問・備考: 急ぎません/)
@@ -103,7 +110,7 @@ test('answers without an item number are saved but not sent, and legacy question
   const dir = await mkdtemp(path.join(tmpdir(), 'bot-inbox-test-'))
   try {
     await writeFile(path.join(dir, 'q.json'), JSON.stringify(QUESTIONS))
-    const id = execFileSync(process.execPath, ['bin/inbox-add.mjs', '--dir', dir, '--bot', 'Example', '--kind', 'report', '--title', 'R', '--summary', 'S', '--url', 'https://example.com', '--questions-path', path.join(dir, 'q.json')], { encoding: 'utf8' }).trim()
+    const id = execFileSync(process.execPath, ['bin/inbox-add.mjs', '--dir', dir, '--bot', 'Example', '--kind', 'report', '--title', 'R', '--summary', 'S', '--url', 'https://example.com', '--questions-path', path.join(dir, 'q.json')], { encoding: 'utf8' }).split('\n')[0]
     const handlers = new Map()
     activate({ settings: { get: async () => dir }, log: () => {}, panels: { handle: (name, fn) => handlers.set(name, fn), post: () => {} } })
     const result = await handlers.get('inbox.answer')({ id, answer: { note: 'メモ' } })

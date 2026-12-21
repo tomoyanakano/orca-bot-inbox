@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { answerMessage } from './questions.mjs'
+import { pagePort, pageUrl } from './link.mjs'
 
 const run = promisify(execFile)
 
@@ -34,8 +35,8 @@ const readJson = (request) => new Promise((resolve, reject) => {
   request.on('error', reject)
 })
 
-// Pages with questions are served here so their form can post back; the token keeps other web pages from answering.
-export function startAnswerServer({ page, status, submit, log }) {
+// Pages are served here so their form can post back; the token keeps other web pages from reading or answering.
+export function startAnswerServer({ allowed, page, status, submit, log }) {
   const token = randomUUID()
   const server = http.createServer(async (request, response) => {
     const reply = (code, body, type = 'application/json; charset=utf-8') => {
@@ -45,7 +46,8 @@ export function startAnswerServer({ page, status, submit, log }) {
     try {
       const url = new URL(request.url, 'http://127.0.0.1')
       const match = /^\/items\/([a-zA-Z0-9_-]+)(\/answer)?$/.exec(url.pathname)
-      if (!match || url.searchParams.get('token') !== token) return reply(404, { error: 'Not found' })
+      const given = url.searchParams.get('token')
+      if (!match || !given || (given !== token && !(await allowed(match[1], given).catch(() => false)))) return reply(404, { error: 'Not found' })
       const [, id, answer] = match
       if (!answer && request.method === 'GET') return reply(200, await page(id), 'text/html; charset=utf-8')
       if (answer && request.method === 'GET') return reply(200, await status(id))
@@ -57,14 +59,21 @@ export function startAnswerServer({ page, status, submit, log }) {
     } catch (error) { reply(400, { error: error.message }) }
   })
   const ready = new Promise((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => resolve(server.address().port))
+    const listen = (port) => server.listen(port, '127.0.0.1', () => { server.off('error', fallback); resolve(server.address().port) })
+    const fallback = (error) => {
+      if (error.code !== 'EADDRINUSE') return reject(error)
+      log(`Inbox page port ${pagePort()} is in use; links pasted in Orca items will not open until it is free`)
+      server.once('error', reject)
+      listen(0)
+    }
+    server.once('error', fallback)
+    listen(pagePort())
   })
   ready.catch(() => {})
   server.on('error', (error) => log(`Inbox answer server failed: ${error.message}`))
   server.unref()
   return {
-    url: async (id) => `http://127.0.0.1:${await ready}/items/${id}?token=${token}`,
+    url: async (id, itemToken) => pageUrl(id, itemToken || token, await ready),
     close: () => server.close()
   }
 }
