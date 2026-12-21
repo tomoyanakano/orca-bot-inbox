@@ -70,7 +70,12 @@ function LivingEntry({ item }: { item: Item }) {
     </Stack>
   </Card>
 }
-export function setup(ctx: PanelContext) { ctx.subscriptions.push(plugin.on('inbox.changed', () => { void refresh() })); void refresh() }
+// Staleness and the 過去 rule change with time alone, so the list is refreshed every minute too.
+export function setup(ctx: PanelContext) {
+  const timer = setInterval(() => { void refresh() }, 60_000)
+  ctx.subscriptions.push(plugin.on('inbox.changed', () => { void refresh() }), { dispose: () => clearInterval(timer) })
+  void refresh()
+}
 export default function Panel() {
   const view = read(filter)
   const all = read(items)
@@ -84,6 +89,6 @@ export default function Panel() {
     <Select label="Filter" value={view} onChange={(value) => set(filter, value)} options={[{ value: 'all', label: 'All' }, { value: 'unread', label: 'Unread' }, { value: 'decision', label: 'Decisions' }, { value: 'report', label: 'Reports' }, { value: 'design', label: 'Designs' }, { value: 'past', label: '過去' }]} />
     {living.length ? <Stack gap="xs"><Text size="sm" weight="semibold" muted>見続けるページ</Text>{living.map((item) => <LivingEntry key={item.id} item={item} />)}</Stack> : null}
     {visible.map((item) => <Entry key={item.id} item={item} />)}
-    {!visible.length ? <Text muted>No items</Text> : null}
+    {!visible.length && !living.length ? <Text muted>No items</Text> : null}
   </Stack>
 }
