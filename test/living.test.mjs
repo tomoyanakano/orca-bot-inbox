@@ -78,7 +78,7 @@ test('a Living page is stale when its automation ran without updating it, missed
 
 test('one-off pages move to 過去 by rule and Living pages stay until put away', () => {
   const ago = (ms) => new Date(NOW - ms).toISOString()
-  const question = [{ id: 'q', text: 'x', options: [] }]
+  const question = [{ id: 'q', text: 'x', options: [{ id: 'A', label: 'a' }, { id: 'B', label: 'b' }] }]
   assert.equal(isPast({ kind: 'report', status: 'done', createdAt: ago(0) }, NOW), true)
   assert.equal(isPast({ kind: 'report', read: true, readAt: ago(2 * DAY), createdAt: ago(9 * DAY) }, NOW), false)
   assert.equal(isPast({ kind: 'report', read: true, readAt: ago(4 * DAY), createdAt: ago(9 * DAY) }, NOW), true)
@@ -86,6 +86,9 @@ test('one-off pages move to 過去 by rule and Living pages stay until put away'
   assert.equal(isPast({ kind: 'design', read: false, createdAt: ago(13 * DAY) }, NOW), false)
   assert.equal(isPast({ kind: 'design', read: false, createdAt: ago(15 * DAY) }, NOW), true)
   assert.equal(isPast({ kind: 'decision', item: 1, questions: question, read: true, createdAt: ago(30 * DAY) }, NOW), false, 'unanswered questions stay')
+  assert.equal(isPast({ kind: 'decision', item: 1, questions: question, read: false, createdAt: ago(30 * DAY) }, NOW), false, 'even when never opened')
+  assert.equal(isPast({ kind: 'report', read: true, readAt: ago(0), createdAt: ago(20 * DAY) }, NOW), true, 'opening a past page keeps it past')
+  assert.equal(isPast({ kind: 'decision', item: 1, questions: [{ ask: 'old', options: ['A'] }], read: true, readAt: ago(4 * DAY), createdAt: ago(5 * DAY) }, NOW), true, 'old unanswerable questions follow the read rule')
   assert.equal(isPast({ kind: 'decision', item: 1, questions: question, answeredAt: ago(2 * DAY), delivery: { ok: true }, createdAt: ago(3 * DAY) }, NOW), true)
   assert.equal(isPast({ kind: 'decision', item: 1, questions: question, answeredAt: ago(2 * HOUR), delivery: { ok: true }, createdAt: ago(3 * DAY) }, NOW), false)
   assert.equal(isPast({ kind: 'decision', item: 1, questions: question, answeredAt: ago(2 * DAY), delivery: { ok: false }, createdAt: ago(3 * DAY) }, NOW), false, 'undelivered answers stay')

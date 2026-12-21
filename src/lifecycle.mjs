@@ -1,3 +1,5 @@
+import { answerable } from './questions.mjs'
+
 const HOUR = 3600_000, DAY = 24 * HOUR
 const time = (value) => typeof value === 'string' ? Date.parse(value) : NaN
 
@@ -23,7 +25,9 @@ export function isPast(item, now = Date.now()) {
   if (item.kind === 'living') return false
   const delivered = item.delivery ? item.delivery.ok : !item.item
   if (item.answeredAt) return delivered && now - time(item.answeredAt) > DAY
-  if (Array.isArray(item.questions) && item.questions.length) return !item.read && now - time(item.createdAt) > 14 * DAY
-  if (item.read) return now - time(item.readAt ?? item.createdAt) > 3 * DAY
-  return now - time(item.createdAt) > 14 * DAY
+  if (answerable(item.questions)) return false
+  const created = time(item.createdAt)
+  // Reading a page that already went past by age must not bring it back.
+  if (item.read) { const readAt = time(item.readAt ?? item.createdAt); return now - readAt > 3 * DAY || readAt - created > 14 * DAY }
+  return now - created > 14 * DAY
 }

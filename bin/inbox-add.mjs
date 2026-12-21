@@ -61,10 +61,13 @@ try {
     await fs.mkdir(dir, { recursive: true })
     const temp = path.join(dir, `.${id}.${randomUUID()}.tmp`)
     await fs.writeFile(temp, JSON.stringify(item, null, 2) + '\n', { flag: 'wx' })
-    // link, not rename: two first runs of the same Living key must not overwrite each other.
-    try { await fs.link(temp, path.join(dir, `${id}.json`)) }
-    catch (error) { throw error.code === 'EEXIST' ? new Error(`${id} was created at the same time; run again to update it`) : error }
-    finally { await fs.unlink(temp) }
+    if (!living) await fs.rename(temp, path.join(dir, `${id}.json`))
+    else {
+      // link, not rename: two first runs of the same Living key must not overwrite each other.
+      try { await fs.link(temp, path.join(dir, `${id}.json`)) }
+      catch (error) { throw error.code === 'EEXIST' ? new Error(`${id} was created at the same time; run again to update it`) : error }
+      finally { await fs.unlink(temp) }
+    }
   }
   const link = linkToken ? pageUrl(id, linkToken) : values.url || pathToFileURL(htmlPath).href
   // Line 1 stays the ID for existing callers; line 3 is ready to paste into an Orca item comment.
