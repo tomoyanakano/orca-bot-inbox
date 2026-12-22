@@ -24,10 +24,10 @@ export function isPast(item, now = Date.now()) {
   if (item.status === 'done') return true
   if (item.kind === 'living') return false
   const delivered = item.delivery ? item.delivery.ok : !item.item
-  if (item.answeredAt) return delivered && now - time(item.answeredAt) > DAY
+  const created = time(item.updatedAt ?? item.createdAt)
+  if (item.answeredAt) return delivered && now - Math.max(time(item.answeredAt), created) > DAY
   if (answerable(item.questions)) return false
-  const created = time(item.createdAt)
   // Reading a page that already went past by age must not bring it back.
-  if (item.read) { const readAt = time(item.readAt ?? item.createdAt); return now - readAt > 3 * DAY || readAt - created > 14 * DAY }
+  if (item.read) { const readAt = time(item.readAt ?? item.updatedAt ?? item.createdAt); return now - readAt > 3 * DAY || readAt - created > 14 * DAY }
   return now - created > 14 * DAY
 }

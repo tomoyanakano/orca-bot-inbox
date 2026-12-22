@@ -153,7 +153,7 @@ if (sendable) fetch(url).then((r) => r.ok ? r.json() : null).then((result) => {
 }).catch(() => {})
 form.addEventListener('submit', async (event) => {
   event.preventDefault()
-  const answer = { choices: {}, notes: {}, note: '' }
+  const answer = { choices: {}, notes: {}, note: '', version: Number(form.dataset.version) }
   for (const [name, value] of new FormData(form)) {
     if (name === 'note') answer.note = value
     else if (name.startsWith('choice:')) answer.choices[name.slice(7)] = value
@@ -169,14 +169,14 @@ form.addEventListener('submit', async (event) => {
 })
 `
 
-export function renderQuestions(questions) {
+export function renderQuestions(questions, version = 1) {
   const block = questions.map((question, index) => `  <fieldset>
     <legend>問い ${index + 1}. ${escapeHtml(question.text)}</legend>
 ${question.options.map((option) => `    <label class="opt"><input type="radio" name="choice:${escapeHtml(question.id)}" value="${option.id}"><span><strong>${option.id}</strong>: ${escapeHtml(option.label)}${option.recommended ? ' <span class="rec">おすすめ</span>' : ''}${option.description ? `<div class="desc">${escapeHtml(option.description)}</div>` : ''}</span></label>`).join('\n')}
 ${question.reason ? `    <p class="reason">理由: ${escapeHtml(question.reason)}</p>\n` : ''}    <button type="button" class="clear" data-clear="choice:${escapeHtml(question.id)}">選択を外す</button>
     <label class="note">質問・備考<textarea name="note:${escapeHtml(question.id)}" rows="2"></textarea></label>
   </fieldset>`).join('\n')
-  return `<form class="questions" id="answers">
+  return `<form class="questions" id="answers" data-version="${version}">
   <h2>決めてほしいこと</h2>
 ${block}
   <label class="note">全体の質問・備考<textarea name="note" rows="3"></textarea></label>
@@ -186,7 +186,7 @@ ${block}
 <script>${SCRIPT}</script>`
 }
 
-export function renderPage({ title, bot, createdAt, summary, body, format, questions, replyItem, version }) {
+export function renderPage({ title, bot, createdAt, summary, body, format, questions, replyItem, living, version = 1 }) {
   const date = new Date(createdAt)
   const when = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
   const content = sanitizeFragment(format === 'markdown' ? markdownToHtml(body) : body)
@@ -201,12 +201,12 @@ export function renderPage({ title, bot, createdAt, summary, body, format, quest
 <body>
 <main>
   <h1>${escapeHtml(title)}</h1>
-  <div class="meta">${version ? `持ち主 ${escapeHtml(bot)} · 最終更新 ${when} · 版 ${version}` : `${escapeHtml(bot)} · ${when}`}</div>
+  <div class="meta">${living ? `持ち主 ${escapeHtml(bot)} · 最終更新 ${when} · 版 ${version}` : `${escapeHtml(bot)} · ${when}${version > 1 ? ` · 版 ${version}` : ''}`}</div>
   <div class="ask">
-    <div class="label">${version ? 'いまの要点' : '結論と、してほしいこと'}</div>
+    <div class="label">${living ? 'いまの要点' : '結論と、してほしいこと'}</div>
 ${summary.split('\n').filter((l) => l.trim()).map((l) => `    <p>${escapeHtml(l)}</p>`).join('\n')}
 ${replyItem ? `    <p class="reply">項目で答える（#${replyItem}）</p>\n` : ''}  </div>
-${questions ? renderQuestions(questions) + '\n' : ''}${content}
+${questions ? renderQuestions(questions, version) + '\n' : ''}${content}
 </main>
 <script>${ZOOM}</script>
 </body>

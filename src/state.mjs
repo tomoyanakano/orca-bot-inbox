@@ -1,4 +1,5 @@
 import { promises as fs } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 
@@ -7,10 +8,14 @@ export const entryPath = (dir, id) => {
   if (!validId(id)) throw new Error('Invalid item ID')
   return path.join(dir, `${id}.json`)
 }
+export const resolveDir = (value) => path.resolve(value === '~' ? os.homedir() : value.startsWith('~/') ? path.join(os.homedir(), value.slice(2)) : value)
 export const statePath = (dir) => path.join(dir, '.state')
 
 export async function load(dir, id) {
-  const item = JSON.parse(await fs.readFile(entryPath(dir, id), 'utf8'))
+  const text = await fs.readFile(entryPath(dir, id), 'utf8').catch((error) => {
+    throw error.code === 'ENOENT' ? Object.assign(new Error(`No entry ${id} in ${dir}`), { code: 'ENOENT' }) : error
+  })
+  const item = JSON.parse(text)
   if (item.id !== id) throw new Error('ID does not match filename')
   const stateDir = statePath(dir)
   const files = await fs.readdir(stateDir).catch((error) => error.code === 'ENOENT' ? [] : Promise.reject(error))
@@ -20,6 +25,8 @@ export async function load(dir, id) {
     if (event.status !== undefined) item.status = event.status
     if (event.answer !== undefined) { item.answer = event.answer; item.answeredAt = event.answeredAt; item.answerId = event.answerId; delete item.delivery }
     if (event.delivery !== undefined && event.delivery.answerId === item.answerId) item.delivery = event.delivery
+    // An answer to the replaced questions must not read as an answer to the new ones.
+    if (event.content?.questions) for (const key of ['answer', 'answeredAt', 'answerId', 'delivery']) delete item[key]
     if (event.content !== undefined) Object.assign(item, event.content, { version: (item.version ?? 1) + 1 })
   }
   return item

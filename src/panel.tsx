@@ -47,7 +47,7 @@ function Entry({ item }: { item: Item }) {
       {summary.map((line, index) => <Text key={index} size="sm">{line}</Text>)}
       {answer ? <Text tone={item.delivery && !item.delivery.ok ? 'warning' : 'accent'} weight="semibold">{answer}</Text> : null}
       <Row justify="between" gap="xs" wrap>
-        <Row gap="xs"><Text size="xs" muted>{item.bot + (item.item ? ` · 項目 #${item.item}` : '') + ' · '}</Text><RelativeTime at={Date.parse(item.createdAt)} muted /></Row>
+        <Row gap="xs"><Text size="xs" muted>{item.bot + (item.item ? ` · 項目 #${item.item}` : '') + ' · '}</Text><RelativeTime at={Date.parse(item.updatedAt ?? item.createdAt)} muted /></Row>
         {item.status !== 'done' ? <Button size="sm" variant="ghost" icon="check" onPress={() => change({ id: item.id, status: 'done', read: true })}>Done</Button> : null}
       </Row>
     </Stack>
