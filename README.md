@@ -68,6 +68,27 @@ Pages from `--body-path` are served by the plugin on `127.0.0.1:47615` with a to
 
 Each `<id>.json` contains `id`, `bot`, `kind`, `title`, `summary`, ISO `createdAt`, a URL or HTML path, optional numeric `item`, optional `questions`, `linkToken` for pages, `status`, and `read`; Living entries also have `updatedAt` and optional `automation` and `staleAfterHours`; answers and their delivery are folded in from `.state/` as `answer`, `answeredAt` and `delivery`. Older entries without a summary remain readable. Updates are stored as immutable events in `.state/`; keep both together when backing up the inbox.
 
+### Read an entry and its answer
+
+Answers live in `.state/`, not in `<id>.json`, so do not read that file to see whether an entry was answered. Use:
+
+```sh
+node bin/inbox-read.mjs <id>          # title, status, version and the answer as text
+node bin/inbox-read.mjs <id> --json   # every field, with .state/ folded in
+```
+
+`answer` is absent from the JSON until the reader answers. An unknown or invalid ID prints an error and exits with 1. `--dir` and `ORCA_INBOX_DIR` work as in `inbox-add.mjs`.
+
+### Replace a page
+
+```sh
+node bin/inbox-add.mjs --replace <id> --bot ExampleBot --body-path body.md
+```
+
+`--replace` rewrites an existing page at the same ID and link, and prints the same three lines. It needs the new body (`--body-path`, or `--html-path` for a complete page) and the `--bot` that created the entry. `--title`, `--summary`, `--item` and the questions keep their old values unless given; the kind cannot change. The page becomes unread, shows its new 版 and returns to the list, even if it was Done.
+
+An answer already given stays when the questions stay. Passing `--questions-path` asks again: the old answer is cleared, and a tab still showing an older version cannot answer until it is reopened. Entries added with `--url` cannot be replaced, and an entry with questions cannot take `--html-path`. An entry first added with `--html-path` had a `file://` link; replacing it prints a new served link, which stays the same from then on. Living pages are updated with their `--key` instead.
+
 ### Living pages
 
 A page people keep coming back to (a morning board, a waiting list) is a Living page: one entry whose content each run replaces, at the same ID and link.

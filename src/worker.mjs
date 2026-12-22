@@ -1,5 +1,4 @@
 import { promises as fs, watch } from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
@@ -7,7 +6,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { deliver, startAnswerServer } from './answers.mjs'
 import { answerable, normalizeAnswer } from './questions.mjs'
-import { append, load, statePath } from './state.mjs'
+import { append, load, resolveDir, statePath } from './state.mjs'
 import { isPast, staleReason } from './lifecycle.mjs'
 
 const run = promisify(execFile)
@@ -23,12 +22,12 @@ async function automations() {
 }
 const directory = async (orca) => {
   const configured = await orca.settings.get('inboxDirectory')
-  const value = typeof configured === 'string' && configured.trim() ? configured.trim() : '~/.orca/inbox'
-  return path.resolve(value === '~' ? os.homedir() : value.startsWith('~/') ? path.join(os.homedir(), value.slice(2)) : value)
+  return resolveDir(typeof configured === 'string' && configured.trim() ? configured.trim() : '~/.orca/inbox')
 }
 async function submitAnswer(dir, id, input) {
   const item = await load(dir, id)
   if (!answerable(item.questions)) throw new Error('This item has no questions to answer')
+  if ((input?.version ?? 1) !== (item.version ?? 1)) throw new Error('ページが新しい版に差し替わっています。開き直してから答えてください')
   const answer = normalizeAnswer(item.questions, input), answeredAt = new Date().toISOString(), answerId = randomUUID()
   await append(dir, id, { answer, answeredAt, answerId, status: 'answered' })
   if (item.item) await append(dir, id, { delivery: { ...(await deliver(item, answer)), answerId } })

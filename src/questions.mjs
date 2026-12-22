@@ -60,13 +60,15 @@ export function normalizeAnswer(questions, input) {
   return { choices, notes, ...(overall ? { note: overall } : {}) }
 }
 
-export function answerMessage(item, answer) {
-  const lines = [`Bot Inbox で「${item.title}」に答えました（項目 #${item.item}、Inbox ID ${item.id}）。`]
+export function answerText(item, answer) {
+  const lines = []
   item.questions.forEach((question, index) => {
     const option = question.options.find((o) => o.id === answer.choices[question.id])
     lines.push('', `問い ${index + 1}. ${question.text}`, `答え: ${option ? `${option.id}: ${option.label}` : '（選んでいない）'}`)
     if (answer.notes[question.id]) lines.push(`質問・備考: ${answer.notes[question.id]}`)
   })
   if (answer.note) lines.push('', `全体の質問・備考: ${answer.note}`)
-  return lines.join('\n')
+  return lines.join('\n').trimStart()
 }
+
+export const answerMessage = (item, answer) => `Bot Inbox で「${item.title}」に答えました（項目 #${item.item}、Inbox ID ${item.id}）。\n\n${answerText(item, answer)}`
