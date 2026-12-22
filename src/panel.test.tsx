@@ -24,6 +24,8 @@ test('rows show two summary lines, open the page directly and mark done without 
     }
   } })
   panel = await mount(panelModule, { host })
+  assert.equal(panel.find({ text: 'いつも見るページ' }), null, 'pinned section hides when there are no living pages')
+  assert.ok(panel.find({ type: 'Heading', text: '届いたもの' }))
   assert.ok(panel.find({ text: 'Topic' }))
   assert.ok(panel.find({ text: 'Conclusion' }))
   assert.equal(panel.find({ text: 'Please decide' }), null)
@@ -32,13 +34,13 @@ test('rows show two summary lines, open the page directly and mark done without 
   assert.equal(panel.find({ text: /Reply on Orca item/ }), null)
   assert.ok(panel.find({ text: /項目 #12/ }))
 
-  await panel.press({ type: 'Button', text: 'Choose' })
+  await panel.press({ type: 'ListItem', text: 'Choose' })
   assert.deepEqual(opened, ['1'])
   assert.deepEqual(changes, [{ id: '1', read: true }])
   assert.equal(panel.find({ text: '← Inbox' }), null)
-  assert.ok(panel.find({ type: 'Button', text: 'Report' }), 'the list stays in place')
+  assert.ok(panel.find({ type: 'ListItem', text: 'Report' }), 'the list stays in place')
 
-  await panel.press({ type: 'Button', text: 'Legacy' })
+  await panel.press({ type: 'ListItem', text: 'Legacy' })
   assert.deepEqual(opened, ['1'], 'entries without a page only get marked read')
 
   assert.equal(panel.findAll({ type: 'Button', text: 'Done' }).length, 3)
@@ -46,28 +48,74 @@ test('rows show two summary lines, open the page directly and mark done without 
   assert.deepEqual(changes.at(-1), { id: '2', status: 'done', read: true })
   assert.equal(panel.findAll({ type: 'Button', text: 'Done' }).length, 2)
   assert.deepEqual(panel.errors, [])
+  assert.deepEqual(panel.warnings, [])
 })
 
-test('Living pages are pinned above the list with their last update, and past pages wait under 過去', async () => {
-  const entries: Item[] = [
+test('Living pages are separated above incoming items with a subtle archive action, and past pages wait under 過去', async () => {
+  let entries: Item[] = [
     { id: 'r', bot: 'Bot', kind: 'report', title: 'Fresh report', summary: 'New', createdAt: '2026-12-20T00:00:00Z', status: 'open', read: false, past: false },
     { id: 'old', bot: 'Bot', kind: 'report', title: 'Old report', summary: 'Old', createdAt: '2026-12-01T00:00:00Z', status: 'open', read: true, past: true },
     { id: 'living-work-morning', bot: 'Work', kind: 'living', title: '朝のまとめ', summary: '判断待ちは 3 件', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-21T08:31:00Z', automationName: '朝のまとめ', htmlPath: '/tmp/l.html', status: 'open', read: false, stale: '最後の実行で更新されていません', past: false }
   ]
-  const host = mockHost({ requests: { 'inbox.list': () => ({ items: entries, errors: [] }) } })
+  const changes: unknown[] = []
+  const host = mockHost({ requests: {
+    'inbox.list': () => ({ items: entries, errors: [] }),
+    'inbox.change': (input: { id: string; read?: boolean; status?: string }) => {
+      changes.push(input)
+      entries = entries.map((entry) => entry.id === input.id ? { ...entry, ...input, past: input.status === 'done' ? true : entry.past } as Item : entry)
+      return { item: entries.find((entry) => entry.id === input.id)! }
+    }
+  } })
   panel = await mount(panelModule, { host })
-  const buttons = panel.findAll({ type: 'Button' }).map((button) => button.text)
-  assert.ok(buttons.indexOf('朝のまとめ') < buttons.indexOf('Fresh report'), 'Living comes first')
-  assert.ok(panel.find({ text: '見続けるページ' }))
+  const rows = panel.findAll({ type: 'ListItem' }).map((row) => row.text)
+  assert.ok(rows.findIndex((text) => text.includes('朝のまとめ')) < rows.findIndex((text) => text.includes('Fresh report')), 'Living comes first')
+  assert.ok(panel.find({ type: 'Heading', text: 'いつも見るページ' }))
+  assert.ok(panel.find({ type: 'Heading', text: '届いたもの' }))
   assert.ok(panel.find({ text: '新しい版' }))
   assert.ok(panel.find({ text: '古い' }))
   assert.ok(panel.find({ text: '最後の実行で更新されていません' }))
-  assert.ok(panel.find({ text: 'Work · 朝のまとめ · 最終更新' }))
-  assert.equal(panel.find({ type: 'Button', text: 'Old report' }), null)
+  assert.ok(panel.find({ text: /Work · 朝のまとめ · 最終更新/ }))
+  assert.equal(panel.find({ type: 'ListItem', text: 'Old report' }), null)
+  const putAway = panel.find({ type: 'IconButton', label: '片付ける' })
+  assert.ok(putAway)
+  assert.equal(putAway.props.tooltip, '一覧から片付ける（過去へ移動）')
+
+  await panel.select({ type: 'Select' }, 'decision')
+  assert.ok(panel.find({ type: 'Heading', text: 'いつも見るページ' }))
+  assert.ok(panel.find({ type: 'Heading', text: '届いたもの' }))
+  assert.ok(panel.find({ text: 'この絞り込みに当てはまるものはありません' }))
 
   await panel.select({ type: 'Select' }, 'past')
-  assert.ok(panel.find({ type: 'Button', text: 'Old report' }))
-  assert.equal(panel.find({ type: 'Button', text: 'Fresh report' }), null)
-  assert.equal(panel.find({ text: '見続けるページ' }), null)
+  assert.ok(panel.find({ type: 'Heading', text: '過去' }))
+  assert.ok(panel.find({ type: 'ListItem', text: 'Old report' }))
+  assert.equal(panel.find({ type: 'ListItem', text: 'Fresh report' }), null)
+  assert.equal(panel.find({ text: 'いつも見るページ' }), null)
+  assert.equal(panel.find({ text: '届いたもの' }), null)
+
+  await panel.select({ type: 'Select' }, 'all')
+  await panel.press({ type: 'IconButton', label: '片付ける' })
+  assert.deepEqual(changes, [{ id: 'living-work-morning', status: 'done', read: true }])
+  assert.equal(panel.find({ text: 'いつも見るページ' }), null)
+  assert.ok(panel.find({ type: 'Heading', text: '届いたもの' }))
   assert.deepEqual(panel.errors, [])
+  assert.deepEqual(panel.warnings, [])
+})
+
+test('Living-only and empty lists stay readable without broken sections', async () => {
+  const livingOnly: Item[] = [
+    { id: 'living-board', bot: 'SampleBot', kind: 'living', title: '固定ボード', summary: '概要', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-21T08:00:00Z', htmlPath: '/tmp/b.html', status: 'open', read: true, past: false }
+  ]
+  panel = await mount(panelModule, { host: mockHost({ requests: { 'inbox.list': () => ({ items: livingOnly, errors: [] }) } }) })
+  assert.ok(panel.find({ type: 'Heading', text: 'いつも見るページ' }))
+  assert.ok(panel.find({ type: 'Heading', text: '届いたもの' }))
+  assert.ok(panel.find({ text: 'いま届いているものはありません' }))
+  assert.deepEqual(panel.errors, [])
+  await panel.unmount()
+
+  panel = await mount(panelModule, { host: mockHost({ requests: { 'inbox.list': () => ({ items: [], errors: [] }) } }) })
+  assert.equal(panel.find({ text: 'いつも見るページ' }), null)
+  assert.equal(panel.find({ text: '届いたもの' }), null)
+  assert.ok(panel.find({ text: 'No items' }))
+  assert.deepEqual(panel.errors, [])
+  assert.deepEqual(panel.warnings, [])
 })

@@ -1,4 +1,4 @@
-import { atom, Badge, Button, Card, Callout, Heading, plugin, read, RelativeTime, Row, Select, set, Stack, Text, type PanelContext } from 'orca'
+import { atom, Badge, Box, Button, Card, Callout, Heading, IconButton, List, ListItem, plugin, read, RelativeTime, Row, Select, Separator, set, Stack, Text, type PanelContext } from 'orca'
 import type { Item } from './protocol'
 
 const items = atom<Item[]>([])
@@ -33,9 +33,16 @@ function answerText(item: Item) {
   if (item.delivery && !item.delivery.ok) return '答えは保存しましたが、bot に届いていません。開いて送り直してください'
   return '答えました'
 }
+function SectionHeader({ title, count }: { title: string; count: number }) {
+  return <Row justify="between" gap="xs">
+    <Heading level={2}>{title}</Heading>
+    <Text size="xs" muted>{count} 件</Text>
+  </Row>
+}
 function Entry({ item }: { item: Item }) {
   const summary = item.summary?.split(/\r?\n/).filter((line) => line.trim()).slice(0, 2) ?? []
   const answer = answerText(item)
+  const meta = item.bot + (item.item ? ` · 項目 #${item.item}` : '') + ' · '
   return <Card>
     <Stack gap="xs">
       <Row gap="xs" wrap>
@@ -43,11 +50,15 @@ function Entry({ item }: { item: Item }) {
         {!item.read ? <Badge tone="accent">Unread</Badge> : null}
         {item.status === 'done' ? <Badge tone="success">Done</Badge> : null}
       </Row>
-      <Button variant="ghost" icon={item.url || item.htmlPath ? 'open-external' : undefined} onPress={() => openItem(item)}>{item.title}</Button>
+      <List>
+        <ListItem icon={item.url || item.htmlPath ? 'open-external' : undefined} onPress={() => openItem(item)}>
+          <Text size="sm" weight="semibold">{item.title}</Text>
+        </ListItem>
+      </List>
       {summary.map((line, index) => <Text key={index} size="sm">{line}</Text>)}
       {answer ? <Text tone={item.delivery && !item.delivery.ok ? 'warning' : 'accent'} weight="semibold">{answer}</Text> : null}
       <Row justify="between" gap="xs" wrap>
-        <Row gap="xs"><Text size="xs" muted>{item.bot + (item.item ? ` · 項目 #${item.item}` : '') + ' · '}</Text><RelativeTime at={Date.parse(item.updatedAt ?? item.createdAt)} muted /></Row>
+        <Text size="xs" muted>{meta}<RelativeTime at={Date.parse(item.updatedAt ?? item.createdAt)} muted /></Text>
         {item.status !== 'done' ? <Button size="sm" variant="ghost" icon="check" onPress={() => change({ id: item.id, status: 'done', read: true })}>Done</Button> : null}
       </Row>
     </Stack>
@@ -55,20 +66,25 @@ function Entry({ item }: { item: Item }) {
 }
 function LivingEntry({ item }: { item: Item }) {
   const updated = Date.parse(item.updatedAt ?? item.createdAt)
-  return <Card>
-    <Stack gap="xs">
-      <Row gap="xs" wrap>
-        <Button variant="ghost" icon="open-external" onPress={() => openItem(item)}>{item.title}</Button>
-        {!item.read ? <Badge tone="accent">新しい版</Badge> : null}
-        {item.stale ? <Badge tone="warning">古い</Badge> : null}
-      </Row>
-      {item.stale ? <Text size="sm" tone="warning">{item.stale}</Text> : null}
-      <Row justify="between" gap="xs" wrap>
-        <Row gap="xs"><Text size="xs" muted>{[item.bot, item.automationName].filter(Boolean).join(' · ') + ' · 最終更新'}</Text><RelativeTime at={updated} muted /></Row>
-        <Button size="sm" variant="ghost" icon="check" onPress={() => change({ id: item.id, status: 'done', read: true })}>片付ける</Button>
-      </Row>
-    </Stack>
-  </Card>
+  const meta = [item.bot, item.automationName].filter(Boolean).join(' · ')
+  return <Box direction="row" align="start" gap="xs" padding="xs">
+    <Box grow>
+      <List>
+        <ListItem icon="open-external" onPress={() => openItem(item)}>
+          <Row gap="xs" wrap>
+            <Text size="sm" weight="medium">{item.title}</Text>
+            {!item.read ? <Badge tone="accent">新しい版</Badge> : null}
+            {item.stale ? <Badge tone="warning">古い</Badge> : null}
+          </Row>
+          <Text size="xs" muted>{meta ? `${meta} · 最終更新 ` : '最終更新 '}<RelativeTime at={updated} muted /></Text>
+          {item.stale ? <Text size="xs" tone="warning">{item.stale}</Text> : null}
+        </ListItem>
+      </List>
+    </Box>
+    <Box shrink={false} paddingY="xs">
+      <IconButton size="xs" variant="ghost" icon="close" label="片付ける" tooltip="一覧から片付ける（過去へ移動）" onPress={() => change({ id: item.id, status: 'done', read: true })} />
+    </Box>
+  </Box>
 }
 // Staleness and the 過去 rule change with time alone, so the list is refreshed every minute too.
 export function setup(ctx: PanelContext) {
@@ -83,12 +99,27 @@ export default function Panel() {
   const visible = view === 'past'
     ? all.filter((item) => item.past)
     : all.filter((item) => item.kind !== 'living' && !item.past && (view === 'all' || (view === 'unread' ? !item.read : item.kind === view)))
+  const showIncoming = view === 'past' ? visible.length > 0 : visible.length > 0 || living.length > 0
   return <Stack gap="md">
     <Row justify="between"><Heading>Bot Inbox</Heading><Button size="sm" variant="ghost" icon="refresh" onPress={refresh}>Refresh</Button></Row>
     {read(message) ? <Callout tone="danger">{read(message)}</Callout> : null}
     <Select label="Filter" value={view} onChange={(value) => set(filter, value)} options={[{ value: 'all', label: 'All' }, { value: 'unread', label: 'Unread' }, { value: 'decision', label: 'Decisions' }, { value: 'report', label: 'Reports' }, { value: 'design', label: 'Designs' }, { value: 'past', label: '過去' }]} />
-    {living.length ? <Stack gap="xs"><Text size="sm" weight="semibold" muted>見続けるページ</Text>{living.map((item) => <LivingEntry key={item.id} item={item} />)}</Stack> : null}
-    {visible.map((item) => <Entry key={item.id} item={item} />)}
+    {living.length ? <Stack gap="sm">
+      <SectionHeader title="いつも見るページ" count={living.length} />
+      <Box border radius="md" gap="none">
+        {living.map((item, index) => <Stack key={item.id} gap="none">
+          {index > 0 ? <Separator /> : null}
+          <LivingEntry item={item} />
+        </Stack>)}
+      </Box>
+    </Stack> : null}
+    {living.length && showIncoming ? <Separator /> : null}
+    {showIncoming ? <Stack gap="sm">
+      <SectionHeader title={view === 'past' ? '過去' : '届いたもの'} count={visible.length} />
+      {visible.length
+        ? visible.map((item) => <Entry key={item.id} item={item} />)
+        : <Text size="sm" muted>{view === 'all' ? 'いま届いているものはありません' : 'この絞り込みに当てはまるものはありません'}</Text>}
+    </Stack> : null}
     {!visible.length && !living.length ? <Text muted>No items</Text> : null}
   </Stack>
 }
