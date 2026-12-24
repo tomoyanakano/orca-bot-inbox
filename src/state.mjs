@@ -2,10 +2,11 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { failure } from './messages.mjs'
 
 const validId = (id) => typeof id === 'string' && /^[a-zA-Z0-9_-]+$/.test(id)
 export const entryPath = (dir, id) => {
-  if (!validId(id)) throw new Error('Invalid item ID')
+  if (!validId(id)) throw failure('invalidId')
   return path.join(dir, `${id}.json`)
 }
 export const resolveDir = (value) => path.resolve(value === '~' ? os.homedir() : value.startsWith('~/') ? path.join(os.homedir(), value.slice(2)) : value)
@@ -13,10 +14,10 @@ export const statePath = (dir) => path.join(dir, '.state')
 
 export async function load(dir, id) {
   const text = await fs.readFile(entryPath(dir, id), 'utf8').catch((error) => {
-    throw error.code === 'ENOENT' ? Object.assign(new Error(`No entry ${id} in ${dir}`), { code: 'ENOENT' }) : error
+    throw error.code === 'ENOENT' ? Object.assign(failure('noEntry', { id, dir }), { code: 'ENOENT' }) : error
   })
   const item = JSON.parse(text)
-  if (item.id !== id) throw new Error('ID does not match filename')
+  if (item.id !== id) throw failure('idMismatch')
   const stateDir = statePath(dir)
   const files = await fs.readdir(stateDir).catch((error) => error.code === 'ENOENT' ? [] : Promise.reject(error))
   for (const name of files.filter((name) => name.startsWith(`${id}.`) && name.endsWith('.json')).sort()) {

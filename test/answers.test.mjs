@@ -1,9 +1,9 @@
 import './free-port.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { inboxDir, settings } from './inbox-dir.mjs'
 import { execFileSync, spawnSync } from 'node:child_process'
 import activate, { deactivate } from '../src/worker.mjs'
 import { normalizeAnswer, normalizeQuestions } from '../src/questions.mjs'
@@ -22,7 +22,7 @@ test('questions get letter choices and are validated', () => {
   assert.throws(() => normalizeQuestions([{ text: 'x', options: [{ label: 'a', recommended: true }, { label: 'b', recommended: true }] }]), /only one/)
   assert.throws(() => normalizeQuestions([{ id: 'a', text: 'x', options: [{ label: 'a' }, { label: 'b' }] }, { id: 'a', text: 'y', options: [{ label: 'a' }, { label: 'b' }] }]), /unique/)
   assert.throws(() => normalizeAnswer(questions, { choices: { range: 'Z' } }), /Unknown choice/)
-  assert.throws(() => normalizeAnswer(questions, { choices: {}, notes: { range: '  ' } }), /選択肢を選ぶか/)
+  assert.throws(() => normalizeAnswer(questions, { choices: {}, notes: { range: '  ' } }), /Choose an option/)
   assert.deepEqual(normalizeAnswer(questions, { choices: { range: 'B', other: 'A' }, notes: { 2: ' 後で ' }, note: '' }), { choices: { range: 'B' }, notes: { 2: '後で' } })
 })
 
@@ -40,7 +40,7 @@ console.log(JSON.stringify({ ok: true, result: args[0] === 'bot' ? { item: { num
 }
 
 test('CLI stores questions and the page offers radios with no recommendation preselected', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'bot-inbox-test-'))
+  const dir = await inboxDir()
   try {
     await writeFile(path.join(dir, 'q.json'), JSON.stringify(QUESTIONS))
     await writeFile(path.join(dir, 'body.md'), '## 背景\n\n説明')
@@ -61,12 +61,12 @@ test('CLI stores questions and the page offers radios with no recommendation pre
     const plain = await readFile(JSON.parse(await readFile(path.join(dir, `${new URL(plainLink).pathname.split('/')[2]}.json`), 'utf8')).htmlPath, 'utf8')
     assert.match(plain, /<p class="reply">項目で答える（#21）<\/p>/)
     await writeFile(path.join(dir, 'bad.json'), JSON.stringify([{ text: 'x', options: [] }]))
-    assert.match(spawnSync(process.execPath, [...args, '--questions-path', path.join(dir, 'bad.json')], { encoding: 'utf8' }).stderr, /--questions-path: Question 1: options/)
+    assert.match(spawnSync(process.execPath, [...args, '--questions-path', path.join(dir, 'bad.json')], { encoding: 'utf8' }).stderr, /--questions-path: 問い 1: options/)
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
 test('the page posts answers to the worker, which sends them to the item chat or shows why not', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'bot-inbox-test-')), fake = await fakeOrca(dir), oldPath = process.env.PATH
+  const dir = await inboxDir(), fake = await fakeOrca(dir), oldPath = process.env.PATH
   process.env.PATH = `${fake.bin}${path.delimiter}${oldPath}`
   try {
     await writeFile(path.join(dir, 'q.json'), JSON.stringify(QUESTIONS))
@@ -76,7 +76,7 @@ test('the page posts answers to the worker, which sends them to the item chat or
     assert.equal(pageUrl, `http://127.0.0.1:${process.env.ORCA_INBOX_PORT}/items/${id}?token=${linkToken}`)
     assert.equal(markdown, `[Bot Inbox で「Import \\[v2\\]」を開く](${pageUrl})`)
     const handlers = new Map()
-    const start = () => activate({ settings: { get: async () => dir }, log: () => {}, panels: { handle: (name, fn) => handlers.set(name, fn), post: () => {} } })
+    const start = () => activate({ settings: settings(dir), log: () => {}, panels: { handle: (name, fn) => handlers.set(name, fn), post: () => {} } })
     start()
     await handlers.get('inbox.open')({ id })
     assert.equal((await fake.calls()).find((args) => args[0] === 'tab')[3], pageUrl)
@@ -115,16 +115,16 @@ const add = (dir, extra) => execFileSync(process.execPath, ['bin/inbox-add.mjs',
 const post = (url, body) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 const startWorker = (dir) => {
   const handlers = new Map()
-  activate({ settings: { get: async () => dir }, log: () => {}, panels: { handle: (name, fn) => handlers.set(name, fn), post: () => {} } })
+  activate({ settings: settings(dir), log: () => {}, panels: { handle: (name, fn) => handlers.set(name, fn), post: () => {} } })
   return handlers
 }
 
 test('answers without an item number are saved but not sent, and legacy questions cannot be answered', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'bot-inbox-test-'))
+  const dir = await inboxDir()
   try {
     await writeFile(path.join(dir, 'q.json'), JSON.stringify(QUESTIONS))
     await writeFile(path.join(dir, 'body.md'), 'Body')
-    assert.match(spawnSync(process.execPath, ['bin/inbox-add.mjs', '--dir', dir, '--bot', 'E', '--kind', 'report', '--title', 'R', '--summary', 'S', '--url', 'https://example.com', '--questions-path', path.join(dir, 'q.json')], { encoding: 'utf8' }).stderr, /needs --body-path/)
+    assert.match(spawnSync(process.execPath, ['bin/inbox-add.mjs', '--dir', dir, '--bot', 'E', '--kind', 'report', '--title', 'R', '--summary', 'S', '--url', 'https://example.com', '--questions-path', path.join(dir, 'q.json')], { encoding: 'utf8' }).stderr, /には --body-path が必要です/)
     const [id, link] = add(dir, ['--kind', 'report', '--title', 'R', '--body-path', path.join(dir, 'body.md'), '--questions-path', path.join(dir, 'q.json')])
     startWorker(dir)
     const result = await (await post(link.replace('?', '/answer?'), { note: 'メモ' })).json()
@@ -132,12 +132,12 @@ test('answers without an item number are saved but not sent, and legacy question
     assert.equal(result.delivery, undefined)
     const entry = JSON.parse(await readFile(path.join(dir, `${id}.json`), 'utf8'))
     await writeFile(path.join(dir, `${id}.json`), JSON.stringify({ ...entry, questions: [{ ask: 'Old', options: ['A'] }] }))
-    assert.match((await (await post(link.replace('?', '/answer?'), { note: 'x' })).json()).error, /no questions/)
+    assert.match((await (await post(link.replace('?', '/answer?'), { note: 'x' })).json()).error, /答える問いがありません/)
   } finally { deactivate(); await rm(dir, { recursive: true, force: true }) }
 })
 
 test('each page opens only with its own token, and pages the CLI did not render are not served', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'bot-inbox-test-'))
+  const dir = await inboxDir()
   try {
     await writeFile(path.join(dir, 'body.md'), 'Body')
     const [first, firstLink] = add(dir, ['--kind', 'report', '--title', 'One', '--body-path', path.join(dir, 'body.md')])
@@ -156,7 +156,7 @@ test('each page opens only with its own token, and pages the CLI did not render 
 })
 
 test('a delivery result only counts for the answer it was sent for', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'bot-inbox-test-'))
+  const dir = await inboxDir()
   try {
     await writeFile(path.join(dir, 'q.json'), JSON.stringify(QUESTIONS))
     await writeFile(path.join(dir, 'body.md'), 'Body')
@@ -176,5 +176,5 @@ test('a delivery result only counts for the answer it was sent for', async () =>
 test('question ids that clash with object properties are refused', () => {
   for (const id of ['__proto__', 'constructor', 'toString']) assert.throws(() => normalizeQuestions([{ id, text: 'x', options: [{ label: 'a' }, { label: 'b' }] }]), /unique/)
   const questions = normalizeQuestions([{ id: 'q', text: 'x', options: [{ label: 'a' }, { label: 'b' }] }])
-  assert.throws(() => normalizeAnswer(questions, JSON.parse('{"choices":{"__proto__":{"q":"A"}}}')), /選択肢を選ぶか/)
+  assert.throws(() => normalizeAnswer(questions, JSON.parse('{"choices":{"__proto__":{"q":"A"}}}')), /Choose an option/)
 })

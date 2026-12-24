@@ -7,12 +7,15 @@ import { promisify } from 'node:util'
 import { deliver, startAnswerServer } from './answers.mjs'
 import { answerable, normalizeAnswer } from './questions.mjs'
 import { append, load, resolveDir, statePath } from './state.mjs'
+import { resolveLanguage, saveChoice } from './language.mjs'
+import { explain, failure, translator } from './messages.mjs'
 import { isPast, staleReason } from './lifecycle.mjs'
 
 const run = promisify(execFile)
 let watcher, timer, settingSubscription, answerServer
 let generation = 0
 let automationCache
+let languageApplied = Promise.resolve()
 // One `orca automations list` per minute is enough to tell whether a Living page missed its run.
 async function automations() {
   if (automationCache && Date.now() - automationCache.at < 60_000) return automationCache.list
@@ -24,13 +27,19 @@ const directory = async (orca) => {
   const configured = await orca.settings.get('inboxDirectory')
   return resolveDir(typeof configured === 'string' && configured.trim() ? configured.trim() : '~/.orca/inbox')
 }
-async function submitAnswer(dir, id, input) {
+const language = async (orca) => resolveLanguage(await orca.settings.get('language'))
+async function applyLanguage(orca) {
+  const [dir, setting] = await Promise.all([directory(orca), orca.settings.get('language')])
+  await saveChoice(dir, setting).catch((error) => orca.log(`Inbox language copy failed: ${error.message}`))
+  await orca.host?.call('statusBar.update', { id: 'bot-inbox', tooltip: translator(resolveLanguage(setting))('statusBar') })
+}
+async function submitAnswer(dir, id, input, t) {
   const item = await load(dir, id)
-  if (!answerable(item.questions)) throw new Error('This item has no questions to answer')
-  if ((input?.version ?? 1) !== (item.version ?? 1)) throw new Error('ページが新しい版に差し替わっています。開き直してから答えてください')
+  if (!answerable(item.questions)) throw failure('noQuestions')
+  if ((input?.version ?? 1) !== (item.version ?? 1)) throw failure('pageReplaced')
   const answer = normalizeAnswer(item.questions, input), answeredAt = new Date().toISOString(), answerId = randomUUID()
   await append(dir, id, { answer, answeredAt, answerId, status: 'answered' })
-  if (item.item) await append(dir, id, { delivery: { ...(await deliver(item, answer)), answerId } })
+  if (item.item) await append(dir, id, { delivery: { ...(await deliver(item, answer, t)), answerId } })
   return answerStatus(await load(dir, id))
 }
 // Only pages the CLI rendered (they carry linkToken and have no scripts in the body) are served, and only to their own token.
@@ -64,7 +73,14 @@ export function deactivate() {
 }
 export default function activate(orca) {
   const ensureWatch = () => startWatching(orca).catch((error) => orca.log(`Inbox watch failed: ${error.message}`))
-  settingSubscription = orca.settings.onDidChange?.(() => { void ensureWatch().then(() => orca.panels.post('inbox.changed', {})) })
+  // One at a time, so that a slow earlier write cannot replace a later choice.
+  const ensureLanguage = () => (languageApplied = languageApplied.then(() => applyLanguage(orca)).catch((error) => orca.log(`Inbox language failed: ${error.message}`)))
+  void ensureLanguage()
+  settingSubscription = orca.settings.onDidChange?.(() => { void Promise.all([ensureWatch(), ensureLanguage()]).then(() => orca.panels.post('inbox.changed', {})) })
+  const handle = (name, run) => orca.panels.handle(name, async (input) => {
+    const lang = await language(orca), t = translator(lang)
+    try { return await run(input, t, lang) } catch (error) { throw new Error(explain(error, t)) }
+  })
   const forPage = async (id, token) => {
     const dir = await directory(orca), item = await load(dir, id)
     return { dir, item, ok: await servedPage(dir, item, token) }
@@ -73,10 +89,11 @@ export default function activate(orca) {
     allowed: async (id, token) => (await forPage(id, token)).ok,
     page: async (id) => fs.readFile((await forPage(id)).item.htmlPath, 'utf8'),
     status: async (id) => answerStatus((await forPage(id)).item),
-    submit: async (id, input) => submitAnswer(await directory(orca), id, input),
-    log: orca.log
+    submit: async (id, input, t) => submitAnswer(await directory(orca), id, input, t),
+    log: orca.log,
+    language: () => language(orca)
   })
-  orca.panels.handle('inbox.list', async () => {
+  handle('inbox.list', async (_input, t, lang) => {
     const dir = await directory(orca)
     if (!watcher) await ensureWatch()
     await fs.mkdir(dir, { recursive: true })
@@ -84,36 +101,37 @@ export default function activate(orca) {
     const items = [], errors = []
     for (const name of names) {
       try { items.push(await load(dir, name.slice(0, -5))) }
-      catch (error) { errors.push(`${name}: ${error.message}`) }
+      catch (error) { errors.push(`${name}: ${explain(error, t)}`) }
     }
     items.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
     const known = items.some((item) => item.kind === 'living' && item.automation) ? await automations() : undefined
     const now = Date.now()
     return {
       items: items.map((item) => {
-        const automation = known?.find((entry) => entry.id === item.automation), stale = staleReason(item, known, now)
+        const automation = known?.find((entry) => entry.id === item.automation), stale = staleReason(item, known, t, now)
         return { ...item, past: isPast(item, now), ...(stale ? { stale } : {}), ...(automation ? { automationName: automation.name } : {}) }
       }),
-      errors
+      errors,
+      language: lang
     }
   })
-  orca.panels.handle('inbox.change', async (input) => {
+  handle('inbox.change', async (input) => {
     const dir = await directory(orca), item = await load(dir, input.id), event = {}
     if (input.read !== undefined) { event.read = Boolean(input.read); if (event.read) event.readAt = new Date().toISOString() }
     if (input.status && ['open', 'answered', 'done'].includes(input.status)) event.status = input.status
     await append(dir, item.id, event)
     return { item: await load(dir, item.id) }
   })
-  orca.panels.handle('inbox.open', async ({ id }) => {
+  handle('inbox.open', async ({ id }) => {
     const dir = await directory(orca), item = await load(dir, id)
     let url
     if (item.url) {
       url = new URL(item.url)
-      if (!['https:', 'http:'].includes(url.protocol)) throw new Error('Only HTTP(S) URLs are supported')
+      if (!['https:', 'http:'].includes(url.protocol)) throw failure('urlScheme')
     } else if (item.htmlPath) {
       await fs.access(item.htmlPath)
       url = new URL(await servedPage(dir, item) ? await answerServer.url(item.id, item.linkToken) : pathToFileURL(path.resolve(item.htmlPath)))
-    } else throw new Error('No URL or HTML file')
+    } else throw failure('nothingToOpen')
     await run('orca', ['tab', 'create', '--url', url.href, '--focus', '--json'])
     return {}
   })

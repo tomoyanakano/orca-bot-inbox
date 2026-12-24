@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { inboxDir } from './inbox-dir.mjs'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { markdownToHtml, sanitizeFragment } from '../bin/inbox-page.mjs'
 
@@ -26,7 +26,7 @@ test('fragments lose style, script, event handlers and javascript links', () => 
 })
 
 test('CLI wraps --body-path in the shared page and stores it under pages/', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'bot-inbox-test-'))
+  const dir = await inboxDir('en')
   try {
     const body = path.join(dir, 'body.html')
     await writeFile(body, '<p style="color:white">Body</p><script>x()</script>')

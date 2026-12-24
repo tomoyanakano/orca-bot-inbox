@@ -1,4 +1,5 @@
 import { defineCheck } from 'orca/testing'
+import { translator } from './messages.mjs'
 import type { Item } from './protocol'
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
@@ -97,9 +98,17 @@ const sampleItems: Item[] = [
   }
 ]
 
+const englishItems: Item[] = [
+  { id: 'living-en-board', bot: 'SampleBot', kind: 'living', title: 'Progress this week', createdAt: ago(60 * 24 * 10), updatedAt: ago(18), automationName: 'Progress summary', htmlPath: '/tmp/a.html', status: 'open', read: false, past: false },
+  { id: 'living-en-deps', bot: 'WatchBot', kind: 'living', title: 'Dependency updates and compatibility', createdAt: ago(60 * 24 * 30), updatedAt: ago(60 * 28), automationName: 'Dependency watch', htmlPath: '/tmp/b.html', status: 'open', read: true, stale: translator('en')('staleNotUpdated'), past: false },
+  { id: 'en-decision', bot: 'SampleBot', kind: 'decision', title: 'How to migrate the connected services', summary: 'Four services are compared.\nOption A, a gradual move, is recommended.', createdAt: ago(45), item: 42, htmlPath: '/tmp/c.html', status: 'open', read: false, past: false, questions: [{ id: 'plan', text: 'Which plan?', options: [{ id: 'A', label: 'Gradual', recommended: true }, { id: 'B', label: 'All at once' }] }] },
+  { id: 'en-answered', bot: 'DesignBot', kind: 'design', title: 'Notification settings layout', summary: 'The list and buttons fit narrow widths.', createdAt: ago(60 * 5), item: 38, htmlPath: '/tmp/d.html', status: 'answered', read: true, past: false, questions: [{ id: 'q', text: 'OK?', options: [{ id: 'A', label: 'Yes' }, { id: 'B', label: 'No' }] }], answeredAt: ago(9), delivery: { ok: false, at: ago(9), error: 'offline' } }
+]
+
 export default defineCheck({
-  fresh: { requests: { 'inbox.list': { items: [], errors: [] } } },
-  sample: { requests: { 'inbox.list': { items: sampleItems, errors: [] } } },
-  livingOnly: { requests: { 'inbox.list': { items: sampleItems.filter((item) => item.kind === 'living'), errors: [] } } },
-  incomingOnly: { requests: { 'inbox.list': { items: sampleItems.filter((item) => item.kind !== 'living'), errors: [] } } }
+  english: { requests: { 'inbox.list': { items: englishItems, errors: [], language: 'en' } } },
+  fresh: { requests: { 'inbox.list': { items: [], errors: [], language: 'ja' } } },
+  sample: { requests: { 'inbox.list': { items: sampleItems, errors: [], language: 'ja' } } },
+  livingOnly: { requests: { 'inbox.list': { items: sampleItems.filter((item) => item.kind === 'living'), errors: [], language: 'ja' } } },
+  incomingOnly: { requests: { 'inbox.list': { items: sampleItems.filter((item) => item.kind !== 'living'), errors: [], language: 'ja' } } }
 })
