@@ -178,7 +178,7 @@ export function renderQuestions(questions, language, version = 1) {
   const t = translator(language)
   const block = questions.map((question, index) => `  <fieldset>
     <legend>${escapeHtml(t('question', { n: index + 1, text: question.text }))}</legend>
-${question.options.map((option) => `    <label class="opt"><input type="radio" name="choice:${escapeHtml(question.id)}" value="${option.id}"><span><strong>${option.id}</strong>: ${escapeHtml(option.label)}${option.recommended ? ' <span class="rec">${t('recommended')}</span>' : ''}${option.description ? `<div class="desc">${escapeHtml(option.description)}</div>` : ''}</span></label>`).join('\n')}
+${question.options.map((option) => `    <label class="opt"><input type="radio" name="choice:${escapeHtml(question.id)}" value="${option.id}"><span><strong>${option.id}</strong>: ${escapeHtml(option.label)}${option.recommended ? ` <span class="rec">${t('recommended')}</span>` : ''}${option.description ? `<div class="desc">${escapeHtml(option.description)}</div>` : ''}</span></label>`).join('\n')}
 ${question.reason ? `    <p class="reason">${escapeHtml(t('reason', { reason: question.reason }))}</p>\n` : ''}    <button type="button" class="clear" data-clear="choice:${escapeHtml(question.id)}">${t('clearChoice')}</button>
     <label class="note">${t('note')}<textarea name="note:${escapeHtml(question.id)}" rows="2"></textarea></label>
   </fieldset>`).join('\n')

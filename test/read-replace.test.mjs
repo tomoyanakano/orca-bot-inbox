@@ -1,21 +1,21 @@
 import './free-port.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { inboxDir, settings } from './inbox-dir.mjs'
 import { spawnSync } from 'node:child_process'
 import activate, { deactivate } from '../src/worker.mjs'
 import { isPast } from '../src/lifecycle.mjs'
 
 const question = (text) => JSON.stringify([{ id: 'q', text, options: [{ label: '左' }, { label: '右' }] }])
 
-async function withInbox(run) {
-  const dir = await mkdtemp(path.join(tmpdir(), 'bot-inbox-test-'))
-  const cli = (name, args) => spawnSync(process.execPath, [`bin/${name}.mjs`, '--dir', dir, ...args], { encoding: 'utf8' })
+async function withInbox(run, language = 'ja') {
+  const dir = await inboxDir(language)
+  const cli = (name, args) => spawnSync(process.execPath, [`bin/${name}.mjs`, '--dir', dir, ...args], { encoding: 'utf8', env: { ...process.env, ORCA_INBOX_DIR: dir } })
   const file = async (name, text) => { await writeFile(path.join(dir, name), text); return path.join(dir, name) }
   const handlers = new Map()
-  activate({ settings: { get: async () => dir }, log: () => {}, panels: { handle: (name, fn) => handlers.set(name, fn), post: () => {} } })
+  activate({ settings: settings(dir, language), log: () => {}, panels: { handle: (name, fn) => handlers.set(name, fn), post: () => {} } })
   try {
     await run({
       dir, file, handlers,
@@ -30,22 +30,22 @@ const lines = (result) => { assert.equal(result.status, 0, result.stderr); retur
 
 test('inbox-read returns the answer that only .state/ holds', () => withInbox(async ({ dir, file, add, read, item, answer }) => {
   const [id, link] = lines(add('--kind', 'design', '--title', 'T', '--summary', 'S', '--body-path', await file('b.md', 'x'), '--questions-path', await file('q.json', question('どちら?'))))
-  assert.match(read(id).stdout, /状態: open（未読、版 1）\n答え: まだありません/)
+  assert.match(read(id).stdout, /状態: 未対応（未読、版 1）\n答え: まだありません/)
   assert.equal((await answer(link, { choices: { q: 'B' }, note: '急ぎません' })).status, 200)
   assert.equal(JSON.parse(await readFile(path.join(dir, `${id}.json`), 'utf8')).answer, undefined)
   assert.deepEqual(item(id).answer, { choices: { q: 'B' }, notes: {}, note: '急ぎません' })
   assert.equal(item(id).status, 'answered')
-  assert.match(read(id).stdout, /状態: answered[\s\S]*問い 1\. どちら\?\n答え: B: 右\n\n全体の質問・備考: 急ぎません/)
+  assert.match(read(id).stdout, /状態: 回答済み[\s\S]*問い 1\. どちら\?\n答え: B: 右\n\n全体の質問・備考: 急ぎません/)
 }))
 
 test('inbox-read fails clearly on a missing, invalid or absent ID', () => withInbox(({ read }) => {
-  for (const [args, message] of [[['missing'], /No entry missing/], [['../x'], /Invalid item ID/], [[], /Usage/], [['a', '--nope'], /nope/]]) {
+  for (const [args, message] of [[['missing'], /No entry missing/], [['../x'], /Invalid item ID/], [[], /Usage/], [['a', '--nope'], /Usage/]]) {
     const result = read(...args)
     assert.equal(result.status, 1)
     assert.equal(result.stdout, '')
     assert.match(result.stderr, message)
   }
-}))
+}, 'en'))
 
 test('--replace updates the page at the same link and new questions void the old answer', () => withInbox(async ({ dir, file, handlers, add, item, answer }) => {
   const body = await file('b.md', '最初の中身')
@@ -108,7 +108,7 @@ test('--replace refuses entries it cannot replace', () => withInbox(async ({ fil
   refused(/without --url/, '--replace', url, '--body-path', body)
   refused(/--key/, '--replace', living, '--body-path', body)
   assert.equal(item(id).version, undefined)
-}))
+}, 'en'))
 
 test('a replaced page comes back from 過去', () => {
   const now = Date.parse('2026-12-21T09:00:00Z'), day = 24 * 3600_000, ago = (days) => new Date(now - days * day).toISOString()

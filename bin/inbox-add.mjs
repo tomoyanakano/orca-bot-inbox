@@ -20,10 +20,10 @@ try {
     values[args[i].slice(2)] = args[i + 1]
   }
   const allowed = ['bot', 'kind', 'title', 'summary', 'url', 'html-path', 'body-path', 'item', 'dir', 'questions-path', 'key', 'automation', 'stale-after', 'replace']
-  if (Object.keys(values).some((key) => !allowed.includes(key))) throw failure('unknownOption')
   const dir = resolveDir(values.dir || defaultDir)
   language = await cliLanguage(dir)
   t = translator(language)
+  if (Object.keys(values).some((key) => !allowed.includes(key))) throw failure('unknownOption')
   const replaced = values.replace && await load(dir, values.replace)
   if (replaced) {
     if (replaced.kind === 'living') throw failure('replaceLiving')

@@ -15,7 +15,7 @@ test('rows show two summary lines, open the page directly and mark done without 
   ]
   const opened: string[] = [], changes: unknown[] = []
   const host = mockHost({ requests: {
-    'inbox.list': () => ({ items: entries, errors: [] }),
+    'inbox.list': () => ({ items: entries, errors: [], language: 'ja' }),
     'inbox.open': (input: { id: string }) => { opened.push(input.id); return {} },
     'inbox.change': (input: { id: string; read?: boolean; status?: string }) => {
       changes.push(input)
@@ -23,7 +23,7 @@ test('rows show two summary lines, open the page directly and mark done without 
       return { item: entries.find((entry) => entry.id === input.id)! }
     }
   } })
-  panel = await mount(panelModule, { host })
+  panel = await mount(panelModule, { locale: 'ja', host })
   assert.equal(panel.find({ text: 'いつも見るページ' }), null, 'pinned section hides when there are no living pages')
   assert.ok(panel.find({ type: 'Heading', text: '届いたもの' }))
   assert.ok(panel.find({ text: 'Topic' }))
@@ -43,10 +43,10 @@ test('rows show two summary lines, open the page directly and mark done without 
   await panel.press({ type: 'ListItem', text: 'Legacy' })
   assert.deepEqual(opened, ['1'], 'entries without a page only get marked read')
 
-  assert.equal(panel.findAll({ type: 'Button', text: 'Done' }).length, 3)
-  await panel.press(panel.findAll({ type: 'Button', text: 'Done' })[1])
+  assert.equal(panel.findAll({ type: 'Button', text: '完了' }).length, 3)
+  await panel.press(panel.findAll({ type: 'Button', text: '完了' })[1])
   assert.deepEqual(changes.at(-1), { id: '2', status: 'done', read: true })
-  assert.equal(panel.findAll({ type: 'Button', text: 'Done' }).length, 2)
+  assert.equal(panel.findAll({ type: 'Button', text: '完了' }).length, 2)
   assert.deepEqual(panel.errors, [])
   assert.deepEqual(panel.warnings, [])
 })
@@ -59,14 +59,14 @@ test('Living pages are separated above incoming items with a subtle archive acti
   ]
   const changes: unknown[] = []
   const host = mockHost({ requests: {
-    'inbox.list': () => ({ items: entries, errors: [] }),
+    'inbox.list': () => ({ items: entries, errors: [], language: 'ja' }),
     'inbox.change': (input: { id: string; read?: boolean; status?: string }) => {
       changes.push(input)
       entries = entries.map((entry) => entry.id === input.id ? { ...entry, ...input, past: input.status === 'done' ? true : entry.past } as Item : entry)
       return { item: entries.find((entry) => entry.id === input.id)! }
     }
   } })
-  panel = await mount(panelModule, { host })
+  panel = await mount(panelModule, { locale: 'ja', host })
   const rows = panel.findAll({ type: 'ListItem' }).map((row) => row.text)
   assert.ok(rows.findIndex((text) => text.includes('朝のまとめ')) < rows.findIndex((text) => text.includes('Fresh report')), 'Living comes first')
   assert.ok(panel.find({ type: 'Heading', text: 'いつも見るページ' }))
@@ -105,17 +105,40 @@ test('Living-only and empty lists stay readable without broken sections', async 
   const livingOnly: Item[] = [
     { id: 'living-board', bot: 'SampleBot', kind: 'living', title: '固定ボード', summary: '概要', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-21T08:00:00Z', htmlPath: '/tmp/b.html', status: 'open', read: true, past: false }
   ]
-  panel = await mount(panelModule, { host: mockHost({ requests: { 'inbox.list': () => ({ items: livingOnly, errors: [] }) } }) })
+  panel = await mount(panelModule, { locale: 'ja', host: mockHost({ requests: { 'inbox.list': () => ({ items: livingOnly, errors: [], language: 'ja' }) } }) })
   assert.ok(panel.find({ type: 'Heading', text: 'いつも見るページ' }))
   assert.ok(panel.find({ type: 'Heading', text: '届いたもの' }))
   assert.ok(panel.find({ text: 'いま届いているものはありません' }))
   assert.deepEqual(panel.errors, [])
   await panel.unmount()
 
-  panel = await mount(panelModule, { host: mockHost({ requests: { 'inbox.list': () => ({ items: [], errors: [] }) } }) })
+  panel = await mount(panelModule, { locale: 'ja', host: mockHost({ requests: { 'inbox.list': () => ({ items: [], errors: [], language: 'ja' }) } }) })
   assert.equal(panel.find({ text: 'いつも見るページ' }), null)
   assert.equal(panel.find({ text: '届いたもの' }), null)
-  assert.ok(panel.find({ text: 'No items' }))
+  assert.ok(panel.find({ text: '項目はありません' }))
   assert.deepEqual(panel.errors, [])
   assert.deepEqual(panel.warnings, [])
+})
+
+test('the chosen language is used for everything Inbox writes, whatever language Orca is in', async () => {
+  const entries: Item[] = [
+    { id: 'd', bot: 'Bot', kind: 'decision', title: 'Choose', summary: 'Topic', createdAt: '2026-01-01T00:00:00Z', item: 12, htmlPath: '/tmp/a.html', status: 'open', read: false, questions: [question] },
+    { id: 'l', bot: 'Work', kind: 'living', title: 'Board', summary: 'S', createdAt: '2026-01-01T00:00:00Z', htmlPath: '/tmp/l.html', status: 'open', read: false, stale: 'Reason' }
+  ]
+  const shown = async (language: 'en' | 'ja', locale: string) => {
+    const mounted = await mount(panelModule, { locale, host: mockHost({ requests: { 'inbox.list': () => ({ items: entries, errors: [], language }) } }) })
+    const result = { text: JSON.stringify(mounted.tree()), relative: mounted.findAll({ type: 'RelativeTime' }).length }
+    assert.deepEqual([mounted.errors, mounted.warnings], [[], []])
+    await mounted.unmount()
+    return result
+  }
+  const english = await shown('en', 'ja')
+  assert.match(english.text, /Pinned pages/)
+  assert.match(english.text, /Questions to answer: 1/)
+  assert.equal(/[\u3040-\u30ff\u4e00-\u9fff]/.test(english.text), false)
+  assert.equal(english.relative, 0, "RelativeTime would be in Orca's language")
+  const japanese = await shown('ja', 'en-US')
+  assert.match(japanese.text, /いつも見るページ/)
+  assert.equal(/Unread|Refresh|Filter|Decision|Done/.test(japanese.text), false)
+  assert.equal((await shown('en', 'en-US')).relative, 2)
 })
