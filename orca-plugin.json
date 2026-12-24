@@ -26,6 +26,23 @@
         "title": "Inbox directory",
         "type": "string",
         "default": "~/.orca/inbox"
+      },
+      {
+        "key": "language",
+        "title": "Language",
+        "description": "Language of the panel, pages and command output. Text written by bots is shown as written.",
+        "type": "string",
+        "enum": [
+          "auto",
+          "en",
+          "ja"
+        ],
+        "enumLabels": [
+          "Same as the operating system",
+          "English",
+          "日本語"
+        ],
+        "default": "auto"
       }
     ],
     "statusBarItems": [
@@ -33,7 +50,7 @@
         "id": "bot-inbox",
         "text": "Inbox",
         "icon": "blocks",
-        "tooltip": "Bot Inbox: ページのリンクを開けるよう、worker を動かし続けています"
+        "tooltip": "Bot Inbox: keeps its worker running so that page links open"
       }
     ]
   },

@@ -1,3 +1,5 @@
+import { messages, translator } from '../src/messages.mjs'
+
 const CSS = `
   :root { --bg:#ffffff; --fg:#1f2328; --muted:#59636e; --line:#d1d9e0; --card:#f6f8fa; --accent:#0969da; --ask-bg:#fff8c5; --ask-line:#d4a72c; --ok:#1a7f37; --warn:#bc4c00; }
   @media (prefers-color-scheme: dark) {
@@ -124,18 +126,21 @@ const pad = (n) => String(n).padStart(2, '0')
 export const pageName = (id, date) => `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${id.slice(0, 8)}.html`
 
 // The worker serves the page at /items/<id>?token=... and accepts the answer next to it; a file:// copy cannot send.
-const SCRIPT = `
+const SCRIPT_KEYS = ['cannotSend', 'sending', 'sent', 'sentNotDelivered', 'delivering', 'savedOnly', 'sendFailed', 'sendUnreachable']
+const script = (language) => `
+const messages = ${JSON.stringify(Object.fromEntries(SCRIPT_KEYS.map((key) => [key, messages[language][key]])))}
+const t = (key, values) => messages[key].replace(/\\{(\\w+)\\}/g, (_, name) => values[name])
 const form = document.getElementById('answers'), status = document.getElementById('answer-status'), button = form.querySelector('button[type=submit]')
 const say = (text, tone) => { status.textContent = text; status.className = tone || '' }
-const url = location.pathname.replace(/\\/$/, '') + '/answer' + location.search
+const url = location.pathname.replace(/\\/$/, '') + '/answer' + location.search + '&lang=${language}'
 const sendable = location.protocol === 'http:' && new URLSearchParams(location.search).has('token')
-if (!sendable) { button.disabled = true; say('このページからは送れません。Orca の Bot Inbox パネルか、項目のリンクから開き直してください。', 'warn') }
+if (!sendable) { button.disabled = true; say(t('cannotSend'), 'warn') }
 const show = (result) => {
   if (!result.answeredAt) return
-  if (result.delivery?.ok) say('送りました。bot に届いています（' + new Date(result.delivery.at).toLocaleString() + '）。直して送り直すこともできます。', 'ok')
-  else if (result.delivery) say('答えは保存しましたが、bot に届けられませんでした: ' + result.delivery.error + ' もう一度「答えを送る」を押すと送り直します。', 'warn')
-  else if (result.item) say('答えは保存しました。bot に送っているところです。少しあとで開き直すと、届いたかが分かります。')
-  else say('答えは保存しました。項目番号がないため bot には届きません。', 'warn')
+  if (result.delivery?.ok) say(t('sent', { when: new Date(result.delivery.at).toLocaleString('${language}') }), 'ok')
+  else if (result.delivery) say(t('sentNotDelivered', { error: result.delivery.error }), 'warn')
+  else if (result.item) say(t('delivering'))
+  else say(t('savedOnly'), 'warn')
 }
 let edited = false
 form.addEventListener('input', () => { edited = true })
@@ -159,39 +164,41 @@ form.addEventListener('submit', async (event) => {
     else if (name.startsWith('choice:')) answer.choices[name.slice(7)] = value
     else if (name.startsWith('note:')) answer.notes[name.slice(5)] = value
   }
-  button.disabled = true; say('送っています…')
+  button.disabled = true; say(t('sending'))
   try {
     const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(answer) })
     const result = await response.json()
-    if (!response.ok) say('送れませんでした: ' + result.error, 'warn'); else show(result)
-  } catch (error) { say('送れませんでした。Orca が動いているか確かめてください: ' + error.message, 'warn') }
+    if (!response.ok) say(t('sendFailed', { error: result.error }), 'warn'); else show(result)
+  } catch (error) { say(t('sendUnreachable', { error: error.message }), 'warn') }
   finally { button.disabled = false }
 })
 `
 
-export function renderQuestions(questions, version = 1) {
+export function renderQuestions(questions, language, version = 1) {
+  const t = translator(language)
   const block = questions.map((question, index) => `  <fieldset>
-    <legend>問い ${index + 1}. ${escapeHtml(question.text)}</legend>
-${question.options.map((option) => `    <label class="opt"><input type="radio" name="choice:${escapeHtml(question.id)}" value="${option.id}"><span><strong>${option.id}</strong>: ${escapeHtml(option.label)}${option.recommended ? ' <span class="rec">おすすめ</span>' : ''}${option.description ? `<div class="desc">${escapeHtml(option.description)}</div>` : ''}</span></label>`).join('\n')}
-${question.reason ? `    <p class="reason">理由: ${escapeHtml(question.reason)}</p>\n` : ''}    <button type="button" class="clear" data-clear="choice:${escapeHtml(question.id)}">選択を外す</button>
-    <label class="note">質問・備考<textarea name="note:${escapeHtml(question.id)}" rows="2"></textarea></label>
+    <legend>${escapeHtml(t('question', { n: index + 1, text: question.text }))}</legend>
+${question.options.map((option) => `    <label class="opt"><input type="radio" name="choice:${escapeHtml(question.id)}" value="${option.id}"><span><strong>${option.id}</strong>: ${escapeHtml(option.label)}${option.recommended ? ' <span class="rec">${t('recommended')}</span>' : ''}${option.description ? `<div class="desc">${escapeHtml(option.description)}</div>` : ''}</span></label>`).join('\n')}
+${question.reason ? `    <p class="reason">${escapeHtml(t('reason', { reason: question.reason }))}</p>\n` : ''}    <button type="button" class="clear" data-clear="choice:${escapeHtml(question.id)}">${t('clearChoice')}</button>
+    <label class="note">${t('note')}<textarea name="note:${escapeHtml(question.id)}" rows="2"></textarea></label>
   </fieldset>`).join('\n')
   return `<form class="questions" id="answers" data-version="${version}">
-  <h2>決めてほしいこと</h2>
+  <h2>${t('decide')}</h2>
 ${block}
-  <label class="note">全体の質問・備考<textarea name="note" rows="3"></textarea></label>
-  <button type="submit">答えを送る</button>
+  <label class="note">${t('overallNote')}<textarea name="note" rows="3"></textarea></label>
+  <button type="submit">${t('send')}</button>
   <p id="answer-status" role="status"></p>
 </form>
-<script>${SCRIPT}</script>`
+<script>${script(language)}</script>`
 }
 
-export function renderPage({ title, bot, createdAt, summary, body, format, questions, replyItem, living, version = 1 }) {
+export function renderPage({ title, bot, createdAt, summary, body, format, questions, replyItem, living, language, version = 1 }) {
+  const t = translator(language)
   const date = new Date(createdAt)
   const when = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
   const content = sanitizeFragment(format === 'markdown' ? markdownToHtml(body) : body)
   return `<!doctype html>
-<html lang="ja">
+<html lang="${language}">
 <head>
 <meta charset="utf-8">
 <meta name="color-scheme" content="light dark">
@@ -201,12 +208,12 @@ export function renderPage({ title, bot, createdAt, summary, body, format, quest
 <body>
 <main>
   <h1>${escapeHtml(title)}</h1>
-  <div class="meta">${living ? `持ち主 ${escapeHtml(bot)} · 最終更新 ${when} · 版 ${version}` : `${escapeHtml(bot)} · ${when}${version > 1 ? ` · 版 ${version}` : ''}`}</div>
+  <div class="meta">${living ? escapeHtml(t('pageMeta', { bot, when, version })) : `${escapeHtml(bot)} · ${when}${version > 1 ? ` · ${t('version', { version })}` : ''}`}</div>
   <div class="ask">
-    <div class="label">${living ? 'いまの要点' : '結論と、してほしいこと'}</div>
+    <div class="label">${living ? t('currentSummary') : t('conclusion')}</div>
 ${summary.split('\n').filter((l) => l.trim()).map((l) => `    <p>${escapeHtml(l)}</p>`).join('\n')}
-${replyItem ? `    <p class="reply">項目で答える（#${replyItem}）</p>\n` : ''}  </div>
-${questions ? renderQuestions(questions, version) + '\n' : ''}${content}
+${replyItem ? `    <p class="reply">${t('replyOnItem', { item: replyItem })}</p>\n` : ''}  </div>
+${questions ? renderQuestions(questions, language, version) + '\n' : ''}${content}
 </main>
 <script>${ZOOM}</script>
 </body>
