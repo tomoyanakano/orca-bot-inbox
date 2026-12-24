@@ -1,7 +1,7 @@
 import './free-port.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import activate, { deactivate } from '../src/worker.mjs'
@@ -76,5 +76,40 @@ test('the plugin setting reaches the CLI, new pages, the panel and the answers',
     assert.equal((await handlers.get('inbox.list')()).language, 'ja')
     await assert.rejects(handlers.get('inbox.open')({ id: 'missing' }), /missing は .* にありません/)
     assert.deepEqual([tooltips[0], tooltips.at(-1)], [messages.en.statusBar, messages.ja.statusBar])
+  } finally { deactivate(); await rm(dir, { recursive: true, force: true }) }
+})
+
+test('the last of several quick changes stays, and the tooltip follows even when the copy cannot be written', async () => {
+  const dir = await inboxDir('auto'), tooltips = [], logs = []
+  const until = async (done) => { for (let i = 0; i < 100 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 10)) }
+  let language = 'en', delay = 100, changed
+  activate({
+    settings: {
+      get: async (key) => {
+        if (key !== 'language') return dir
+        const value = language, wait = delay
+        delay = 0
+        await new Promise((resolve) => setTimeout(resolve, wait))
+        return value
+      },
+      onDidChange: (fn) => { changed = fn; return { dispose() {} } }
+    },
+    host: { call: async (_method, { tooltip }) => { tooltips.push(tooltip) } },
+    log: (line) => logs.push(line), panels: { handle: () => {}, post: () => {} }
+  })
+  try {
+    language = 'ja'
+    changed()
+    await until(() => tooltips.length === 2)
+    assert.equal(await cliLanguage(dir), 'ja', 'the slow start does not overwrite the later change')
+    assert.equal(tooltips.at(-1), messages.ja.statusBar)
+
+    await rm(path.join(dir, '.language'))
+    await mkdir(path.join(dir, '.language'))
+    language = 'en'
+    changed()
+    await until(() => tooltips.length === 3)
+    assert.equal(tooltips.at(-1), messages.en.statusBar)
+    assert.match(logs.join('\n'), /Inbox language/)
   } finally { deactivate(); await rm(dir, { recursive: true, force: true }) }
 })

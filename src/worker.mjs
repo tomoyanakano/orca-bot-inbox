@@ -15,6 +15,7 @@ const run = promisify(execFile)
 let watcher, timer, settingSubscription, answerServer
 let generation = 0
 let automationCache
+let languageApplied = Promise.resolve()
 // One `orca automations list` per minute is enough to tell whether a Living page missed its run.
 async function automations() {
   if (automationCache && Date.now() - automationCache.at < 60_000) return automationCache.list
@@ -29,7 +30,7 @@ const directory = async (orca) => {
 const language = async (orca) => resolveLanguage(await orca.settings.get('language'))
 async function applyLanguage(orca) {
   const [dir, setting] = await Promise.all([directory(orca), orca.settings.get('language')])
-  await saveChoice(dir, setting)
+  await saveChoice(dir, setting).catch((error) => orca.log(`Inbox language copy failed: ${error.message}`))
   await orca.host?.call('statusBar.update', { id: 'bot-inbox', tooltip: translator(resolveLanguage(setting))('statusBar') })
 }
 async function submitAnswer(dir, id, input, t) {
@@ -72,7 +73,8 @@ export function deactivate() {
 }
 export default function activate(orca) {
   const ensureWatch = () => startWatching(orca).catch((error) => orca.log(`Inbox watch failed: ${error.message}`))
-  const ensureLanguage = () => applyLanguage(orca).catch((error) => orca.log(`Inbox language failed: ${error.message}`))
+  // One at a time, so that a slow earlier write cannot replace a later choice.
+  const ensureLanguage = () => (languageApplied = languageApplied.then(() => applyLanguage(orca)).catch((error) => orca.log(`Inbox language failed: ${error.message}`)))
   void ensureLanguage()
   settingSubscription = orca.settings.onDidChange?.(() => { void Promise.all([ensureWatch(), ensureLanguage()]).then(() => orca.panels.post('inbox.changed', {})) })
   const handle = (name, run) => orca.panels.handle(name, async (input) => {
