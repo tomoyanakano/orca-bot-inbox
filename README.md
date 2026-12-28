@@ -35,7 +35,11 @@ When a bot needs the reader to decide, pass the questions as JSON with `--questi
 ]
 ```
 
-`text` and 2–10 `options` with a `label` are required; `id` (letters, digits, `-`, `_`; defaults to the question number), `description`, one `recommended` option and `reason` are optional. Options are lettered A, B, … in order. Questions need `--body-path`: the page shows each question as radio buttons with the recommendation marked but not selected ("Clear choice" clears it), a "Questions or notes" box per question, and one for the whole page. Answers are saved in `.state/`. If the entry has `--item`, the plugin finds that item's bot chat with `orca bot item show` and sends the answer there with `orca agent send`, as a message like:
+`text` and 2–10 `options` with a `label` are required; `id` (letters, digits, `-`, `_`; defaults to the question number), `description`, one `recommended` option and `reason` are optional. Options are lettered A, B, … in order. Questions need `--body-path`: the page shows each question as radio buttons with the recommendation marked but not selected ("Clear choice" clears it), a "Questions or notes" box per question, and one whole-page "Questions or notes" box with a single submit button at the bottom.
+
+In a Markdown `--body-path`, putting `{{question:<id>}}` on its own line places that question right underneath the section it belongs to. Any question not placed in the body (including pages with no markers) appears after the body in JSON order. The "Conclusion and request" box notes how many decisions there are so the reader answers while reading through the page. Next to the submit button, unanswered questions are listed as links that jump to them (without blocking submission). Markers inside fenced code blocks are left untouched; an unknown or duplicate marker fails `inbox-add.mjs` (and `--replace`) without creating or updating the page.
+
+Answers are saved in `.state/`. If the entry has `--item`, the plugin finds that item's bot chat with `orca bot item show` and sends the answer there with `orca agent send`, as a message like:
 
 ```text
 Answered "<title>" in Bot Inbox (item #123, Inbox ID <id>).

@@ -1,7 +1,7 @@
 import './free-port.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile, rm, writeFile } from 'node:fs/promises'
+import { readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { inboxDir, settings } from './inbox-dir.mjs'
 import { spawnSync } from 'node:child_process'
@@ -109,6 +109,32 @@ test('--replace refuses entries it cannot replace', () => withInbox(async ({ fil
   refused(/--key/, '--replace', living, '--body-path', body)
   assert.equal(item(id).version, undefined)
 }, 'en'))
+
+test('--replace validates inline question markers and leaves the entry untouched on error', () => withInbox(async ({ dir, file, add, item }) => {
+  const body = await file('b.md', '## 設計\n\n{{question:q}}\n')
+  const [id, link] = lines(add('--kind', 'design', '--title', 'T', '--summary', 'S', '--body-path', body, '--questions-path', await file('q.json', question('どちら?'))))
+  const pagesBefore = await readdir(path.join(dir, 'pages'))
+
+  const badUnknown = add('--replace', id, '--body-path', await file('bad-unknown.md', '{{question:missing}}\n'))
+  assert.equal(badUnknown.status, 1)
+  assert.match(badUnknown.stderr, /\{\{question:missing\}\}/)
+
+  const badDup = add('--replace', id, '--body-path', await file('bad-dup.md', '{{question:q}}\n\n{{question:q}}\n'))
+  assert.equal(badDup.status, 1)
+  assert.match(badDup.stderr, /2 回以上/)
+
+  const badAfterQuestionChange = add('--replace', id, '--body-path', body, '--questions-path', await file('q2.json', JSON.stringify([{ id: 'other', text: '別?', options: [{ label: 'A' }, { label: 'B' }] }])))
+  assert.equal(badAfterQuestionChange.status, 1)
+  assert.match(badAfterQuestionChange.stderr, /\{\{question:q\}\}/)
+
+  assert.deepEqual(await readdir(path.join(dir, 'pages')), pagesBefore, 'failed --replace writes no page file')
+  assert.equal(item(id).version, undefined)
+
+  lines(add('--replace', id, '--body-path', await file('b2.md', '## 改訂\n\n{{question:q}}\n\nまとめ\n')))
+  assert.equal(item(id).version, 2)
+  const page = await (await fetch(link)).text()
+  assert.ok(page.indexOf('<h2>改訂</h2>') < page.indexOf('data-question="q"') && page.indexOf('data-question="q"') < page.indexOf('<p>まとめ</p>'))
+}))
 
 test('a replaced page comes back from 過去', () => {
   const now = Date.parse('2026-12-21T09:00:00Z'), day = 24 * 3600_000, ago = (days) => new Date(now - days * day).toISOString()

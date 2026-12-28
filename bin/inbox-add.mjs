@@ -63,9 +63,10 @@ try {
   if (format) {
     linkToken ??= randomUUID()
     const body = await fs.readFile(values['body-path'], 'utf8')
+    const rendered = renderPage({ title: values.title, bot: values.bot, createdAt: now, summary, body, format, questions, replyItem: values.kind === 'decision' && !questions ? values.item : undefined, living, language, version })
     htmlPath = path.join(dir, 'pages', existing || living ? `${id}-${now.getTime()}.html` : pageName(id, now))
     await fs.mkdir(path.dirname(htmlPath), { recursive: true })
-    await fs.writeFile(htmlPath, renderPage({ title: values.title, bot: values.bot, createdAt: now, summary, body, format, questions, replyItem: values.kind === 'decision' && !questions ? values.item : undefined, living, language, version }), { flag: 'wx' })
+    await fs.writeFile(htmlPath, rendered, { flag: 'wx' })
   } else if (existing || living) {
     // The source is overwritten by its next run, so each version keeps its own copy, served as is.
     linkToken ??= randomUUID()
