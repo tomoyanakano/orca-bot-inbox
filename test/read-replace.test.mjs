@@ -133,7 +133,7 @@ test('--replace validates inline question markers and leaves the entry untouched
   lines(add('--replace', id, '--body-path', await file('b2.md', '## 改訂\n\n{{question:q}}\n\nまとめ\n')))
   assert.equal(item(id).version, 2)
   const page = await (await fetch(link)).text()
-  assert.ok(page.indexOf('<h2>改訂</h2>') < page.indexOf('id="question-q"') && page.indexOf('id="question-q"') < page.indexOf('<p>まとめ</p>'))
+  assert.ok(page.indexOf('<h2>改訂</h2>') < page.indexOf('data-question="q"') && page.indexOf('data-question="q"') < page.indexOf('<p>まとめ</p>'))
 }))
 
 test('a replaced page comes back from 過去', () => {

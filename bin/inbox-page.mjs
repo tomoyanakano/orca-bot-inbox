@@ -53,7 +53,7 @@ const CSS = `
   .reply { margin:12px 0 0; font-weight:700; }
   .unanswered { margin:12px 0 0; font-size:14px; color:var(--muted); }
   .unanswered a { font-weight:600; }
-  #answer-status { margin:10px 0 0; }
+  .answer-status { margin:10px 0 0; }
   main img { cursor:zoom-in; }
   #zoom { position:fixed; inset:0; z-index:10; overflow:auto; background:rgba(0,0,0,.85); cursor:zoom-out; }
   #zoom img { display:block; max-width:none; margin:24px auto; background:#fff; }
@@ -94,6 +94,28 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.g
 
 const isTableRule = (line) => /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(line)
 const QUESTION_MARKER = /^[ \t]*\{\{question:([^{}\r\n]*)\}\}[ \t]*$/
+const FENCE_OPEN = /^ {0,3}(?:(`{3,})[^`]*$|(~{3,}).*$)/
+const stripInlineCode = (line) => line.replace(/`[^`]+`/g, '')
+
+function endsInHtmlComment(text, inComment = false) {
+  let pos = 0, open = inComment
+  while (pos < text.length) {
+    if (open) {
+      const close = text.indexOf('-->', pos)
+      if (close === -1) return true
+      open = false
+      pos = close + 3
+    } else {
+      const start = text.indexOf('<!--', pos)
+      if (start === -1) return false
+      if (text[start + 4] === '>') { pos = start + 5; continue }
+      if (text.startsWith('->', start + 4)) { pos = start + 6; continue }
+      open = true
+      pos = start + 4
+    }
+  }
+  return open
+}
 
 // shortcut: no nested lists, emphasis with *, or block quotes; add them when bots need them.
 export function markdownToHtml(markdown, onQuestion) {
@@ -101,9 +123,10 @@ export function markdownToHtml(markdown, onQuestion) {
   for (let i = 0; i < lines.length;) {
     const line = lines[i]
     if (!line.trim()) { i++; continue }
-    const fence = /^(`{3,}|~{3,})/.exec(line)
+    const fence = FENCE_OPEN.exec(line)
     if (fence) {
-      const close = new RegExp(`^${fence[1][0]}{${fence[1].length},}\\s*$`), code = []
+      const mark = fence[1] || fence[2]
+      const close = new RegExp(`^ {0,3}${mark[0]}{${mark.length},}[ \\t]*$`), code = []
       for (i++; i < lines.length && !close.test(lines[i]); i++) code.push(lines[i])
       out.push(`<pre><code>${escapeHtml(code.join('\n'))}</code></pre>`); i++; continue
     }
@@ -111,7 +134,15 @@ export function markdownToHtml(markdown, onQuestion) {
     if (marker) { out.push(onQuestion(marker[1])); i++; continue }
     const heading = /^(#{1,6})\s+(.*)$/.exec(line)
     if (heading) { out.push(`<h${heading[1].length}>${inline(heading[2])}</h${heading[1].length}>`); i++; continue }
-    if (/^\s*</.test(line)) { out.push(line); i++; continue }
+    if (/^\s*</.test(line)) {
+      const block = [line]
+      let inComment = endsInHtmlComment(line, false)
+      for (i++; inComment && i < lines.length; i++) {
+        block.push(lines[i])
+        inComment = endsInHtmlComment(lines[i], true)
+      }
+      out.push(block.join('\n')); continue
+    }
     if (line.includes('|') && isTableRule(lines[i + 1] ?? '')) {
       const head = cells(line), rows = []
       for (i += 2; i < lines.length && lines[i].includes('|') && lines[i].trim(); i++) rows.push(cells(lines[i]))
@@ -125,7 +156,18 @@ export function markdownToHtml(markdown, onQuestion) {
       out.push(`<${tag}>${items.join('')}</${tag}>`); continue
     }
     const para = []
-    for (; i < lines.length && lines[i].trim() && !/^(#{1,6}\s|`{3,}|~{3,}|\s*<|\s*([-*]|\d+\.)\s)/.test(lines[i]) && !(onQuestion && QUESTION_MARKER.test(lines[i])) && !(lines[i].includes('|') && isTableRule(lines[i + 1] ?? '')); i++) para.push(inline(lines[i]))
+    let inComment = false
+    for (; i < lines.length; i++) {
+      const current = lines[i]
+      if (inComment) {
+        para.push(current)
+        inComment = endsInHtmlComment(current, true)
+        continue
+      }
+      if (!current.trim() || /^(#{1,6}\s|\s*<|\s*([-*]|\d+\.)\s)/.test(current) || FENCE_OPEN.test(current) || (onQuestion && QUESTION_MARKER.test(current)) || (current.includes('|') && isTableRule(lines[i + 1] ?? ''))) break
+      para.push(inline(current))
+      inComment = endsInHtmlComment(stripInlineCode(current), false)
+    }
     out.push(`<p>${para.join('<br>')}</p>`)
   }
   return out.join('\n')
@@ -134,19 +176,28 @@ export function markdownToHtml(markdown, onQuestion) {
 const pad = (n) => String(n).padStart(2, '0')
 export const pageName = (id, date) => `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${id.slice(0, 8)}.html`
 
+function freshNonce(body = '') {
+  let nonce = randomBytes(16).toString('hex')
+  while (body.includes(nonce)) nonce = randomBytes(16).toString('hex')
+  return nonce
+}
+
 // The worker serves the page at /items/<id>?token=... and accepts the answer next to it; a file:// copy cannot send.
 const SCRIPT_KEYS = ['cannotSend', 'sending', 'sent', 'sentNotDelivered', 'delivering', 'savedOnly', 'sendFailed', 'sendUnreachable', 'unansweredLabel', 'questionShort', 'listSeparator']
-const script = (questions, language) => `
+const script = (questions, language, nonce) => `
 const messages = ${JSON.stringify(Object.fromEntries(SCRIPT_KEYS.map((key) => [key, messages[language][key]])))}
 const questions = ${JSON.stringify(questions.map((question, index) => ({ id: question.id, n: index + 1 })))}
+const nonce = ${JSON.stringify(nonce)}
 const t = (key, values) => messages[key].replace(/\\{(\\w+)\\}/g, (_, name) => values[name])
-const main = document.querySelector('main')
-const form = document.getElementById('answers'), status = document.getElementById('answer-status'), button = form.querySelector('button[type=submit]'), unanswered = document.getElementById('unanswered')
-const say = (text, tone) => { status.textContent = text; status.className = tone || '' }
+const form = document.currentScript.previousElementSibling
+const main = form.closest('main') || document.body
+const status = form.querySelector('[role="status"]'), button = form.querySelector('button[type="submit"]'), unanswered = form.querySelector('[data-role="unanswered"]')
+const say = (text, tone) => { status.textContent = text; status.className = 'answer-status' + (tone ? ' ' + tone : '') }
 const url = location.pathname.replace(/\\/$/, '') + '/answer' + location.search + '&lang=${language}'
 const sendable = location.protocol === 'http:' && new URLSearchParams(location.search).has('token')
 if (!sendable) { button.disabled = true; say(t('cannotSend'), 'warn') }
-const box = (id) => main.querySelector('fieldset[data-question="' + CSS.escape(id) + '"]')
+const qSelector = 'fieldset[data-inbox-q="' + nonce + '"]'
+const box = (id) => main.querySelector(qSelector + '[data-question="' + CSS.escape(id) + '"]')
 const radios = (id) => { const el = box(id); return el ? el.querySelectorAll('input[name="choice:' + CSS.escape(id) + '"]') : [] }
 const checkedRadio = (id) => box(id)?.querySelector('input[name="choice:' + CSS.escape(id) + '"]:checked')
 const noteArea = (id) => box(id)?.querySelector('textarea[name="note:' + CSS.escape(id) + '"]')
@@ -159,13 +210,14 @@ const updateUnanswered = () => {
   missing.forEach((q, i) => {
     if (i > 0) unanswered.append(t('listSeparator'))
     const link = document.createElement('a')
-    link.href = '#question-' + q.id
+    const target = box(q.id)
+    link.href = '#' + (target?.id || ('question-' + q.id + '-' + nonce))
     link.textContent = t('questionShort', { n: q.n })
     link.addEventListener('click', (event) => {
-      const target = box(q.id)
-      if (!target) return
+      const el = box(q.id)
+      if (!el) return
       event.preventDefault()
-      target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
     })
     unanswered.append(link)
   })
@@ -179,7 +231,7 @@ const show = (result) => {
   else say(t('savedOnly'), 'warn')
 }
 let edited = false
-const isAnswerControl = (target) => Boolean(target?.closest?.('fieldset[data-question], #answers'))
+const isAnswerControl = (target) => Boolean(target && (form.contains(target) || target.closest?.(qSelector)))
 const onEdit = (event) => {
   if (!isAnswerControl(event.target)) return
   edited = true
@@ -229,10 +281,10 @@ form.addEventListener('submit', async (event) => {
 })
 `
 
-function renderQuestion(question, index, language) {
+function renderQuestion(question, index, language, nonce) {
   const t = translator(language)
   const id = escapeHtml(question.id)
-  return `  <fieldset class="question" id="question-${id}" data-question="${id}">
+  return `  <fieldset class="question" id="question-${id}-${nonce}" data-question="${id}" data-inbox-q="${nonce}">
     <legend>${escapeHtml(t('question', { n: index + 1, text: question.text }))}</legend>
 ${question.options.map((option) => `    <label class="opt"><input type="radio" name="choice:${id}" value="${option.id}"><span><strong>${option.id}</strong>: ${escapeHtml(option.label)}${option.recommended ? ` <span class="rec">${t('recommended')}</span>` : ''}${option.description ? `<div class="desc">${escapeHtml(option.description)}</div>` : ''}</span></label>`).join('\n')}
 ${question.reason ? `    <p class="reason">${escapeHtml(t('reason', { reason: question.reason }))}</p>\n` : ''}    <button type="button" class="clear" data-clear="choice:${id}">${t('clearChoice')}</button>
@@ -240,29 +292,27 @@ ${question.reason ? `    <p class="reason">${escapeHtml(t('reason', { reason: qu
   </fieldset>`
 }
 
-export function renderQuestions(questions, language, version = 1, placed = new Set()) {
+export function renderQuestions(questions, language, version = 1, placed = new Set(), nonce = freshNonce()) {
   const t = translator(language)
   const remaining = questions.map((question, index) => ({ question, index })).filter(({ question }) => !placed.has(question.id))
-  const block = remaining.map(({ question, index }) => renderQuestion(question, index, language)).join('\n')
+  const block = remaining.map(({ question, index }) => renderQuestion(question, index, language, nonce)).join('\n')
   const heading = remaining.length ? `  <h2>${t('decide')}</h2>\n${block}\n` : ''
   const formClass = remaining.length ? 'questions' : 'questions questions-footer'
-  return `<form class="${formClass}" id="answers" data-version="${version}">
+  return `<form class="${formClass}" data-version="${version}" data-inbox-form="${nonce}">
 ${heading}  <label class="note">${t('overallNote')}<textarea name="note" rows="3"></textarea></label>
-  <p id="unanswered" class="unanswered" hidden></p>
+  <p class="unanswered" data-role="unanswered" hidden></p>
   <button type="submit">${t('send')}</button>
-  <p id="answer-status" role="status"></p>
+  <p class="answer-status" role="status"></p>
 </form>
-<script>${script(questions, language)}</script>`
+<script>${script(questions, language, nonce)}</script>`
 }
 
 // Inline question markers are swapped for a per-render random placeholder before sanitization,
 // so sanitizeFragment runs unchanged on the body and body text cannot forge a question box.
-function renderBody(body, format, questions, language) {
+function renderBody(body, format, questions, language, nonce) {
   if (format !== 'markdown') return { content: sanitizeFragment(body), placed: new Set() }
   const byId = new Map((questions ?? []).map((question, index) => [question.id, { question, index }]))
   const placed = new Set(), slots = []
-  let nonce = randomBytes(16).toString('hex')
-  while (body.includes(nonce)) nonce = randomBytes(16).toString('hex')
   const token = (i) => `<!--inbox-q:${nonce}:${i}-->`
   const rawHtml = markdownToHtml(body, (id) => {
     if (!byId.has(id)) throw failure('unknownQuestionMarker', { id })
@@ -274,7 +324,7 @@ function renderBody(body, format, questions, language) {
   for (let i = 0; i < slots.length; i++) {
     const marker = token(i), at = content.indexOf(marker)
     if (at === -1) { placed.delete(slots[i].question.id); continue }
-    const html = renderQuestion(slots[i].question, slots[i].index, language)
+    const html = renderQuestion(slots[i].question, slots[i].index, language, nonce)
     content = content.slice(0, at) + html + content.slice(at + marker.length)
   }
   return { content, placed }
@@ -284,7 +334,8 @@ export function renderPage({ title, bot, createdAt, summary, body, format, quest
   const t = translator(language)
   const date = new Date(createdAt)
   const when = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
-  const { content, placed } = renderBody(body, format, questions, language)
+  const nonce = freshNonce(body)
+  const { content, placed } = renderBody(body, format, questions, language, nonce)
   return `<!doctype html>
 <html lang="${language}">
 <head>
@@ -302,7 +353,7 @@ export function renderPage({ title, bot, createdAt, summary, body, format, quest
 ${summary.split('\n').filter((l) => l.trim()).map((l) => `    <p>${escapeHtml(l)}</p>`).join('\n')}
 ${questions?.length ? `    <p class="ask-hint">${escapeHtml(t('questionsInBody', { count: questions.length }))}</p>\n` : ''}${replyItem ? `    <p class="reply">${t('replyOnItem', { item: replyItem })}</p>\n` : ''}  </div>
 ${content}
-${questions?.length ? renderQuestions(questions, language, version, placed) + '\n' : ''}</main>
+${questions?.length ? renderQuestions(questions, language, version, placed, nonce) + '\n' : ''}</main>
 <script>${ZOOM}</script>
 </body>
 </html>

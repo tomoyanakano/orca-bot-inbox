@@ -77,30 +77,30 @@ test('inline {{question:<id>}} markers place questions in place and leave unplac
   assert.equal((page.match(/<fieldset class="question"/g) ?? []).length, 3)
   assert.equal((page.match(/<textarea name="note" /g) ?? []).length, 1)
   assert.equal((page.match(/<button type="submit">/g) ?? []).length, 1)
-  assert.equal((page.match(/<p id="answer-status"/g) ?? []).length, 1)
+  assert.equal((page.match(/<p class="answer-status" role="status">/g) ?? []).length, 1)
   assert.match(page, /First question \(\$&#38;|First question \(\$&amp; literal\)/)
   const posSectionA = page.indexOf('<h2>Section A</h2>')
-  const posQ2 = page.indexOf('id="question-2"')
+  const posQ2 = page.indexOf('data-question="2"')
   const posSectionB = page.indexOf('<h2>Section B</h2>')
-  const posForm = page.indexOf('<form class="questions" id="answers"')
-  const posQ1 = page.indexOf('id="question-first"')
-  const posQ3 = page.indexOf('id="question-third"')
+  const posForm = page.indexOf('<form class="questions" data-version=')
+  const posQ1 = page.indexOf('data-question="first"')
+  const posQ3 = page.indexOf('data-question="third"')
   assert.ok(posSectionA < posQ2 && posQ2 < posSectionB && posSectionB < posForm && posForm < posQ1 && posQ1 < posQ3, 'placed question stays inline; unplaced questions follow body in JSON order')
 })
 
 test('pages without markers put all questions after the body, and placing all questions hides the extra heading', () => {
   const noMarkers = renderPage({ title: 'Design', bot: 'Bot', createdAt: new Date('2026-12-28T00:00:00Z'), summary: 'Summary.', body: '## Intro\n\nBody text', format: 'markdown', questions: THREE_QUESTIONS, language: 'en' })
-  assert.ok(noMarkers.indexOf('Body text') < noMarkers.indexOf('<form class="questions" id="answers"'))
+  assert.ok(noMarkers.indexOf('Body text') < noMarkers.indexOf('<form class="questions" data-version='))
   assert.match(noMarkers, /<h2>Your decisions<\/h2>/)
   assert.match(noMarkers, /Decisions to make: 3\. Answer each one as you read\./)
 
   const allPlaced = renderPage({ title: 'Design', bot: 'Bot', createdAt: new Date('2026-12-28T00:00:00Z'), summary: 'Summary.', body: '{{question:first}}\n\n{{question:2}}\n\n{{question:third}}', format: 'markdown', questions: THREE_QUESTIONS, language: 'en' })
   assert.doesNotMatch(allPlaced, /<h2>Your decisions<\/h2>/)
-  assert.match(allPlaced, /<form class="questions questions-footer" id="answers"/)
+  assert.match(allPlaced, /<form class="questions questions-footer" data-version=/)
   assert.equal((allPlaced.match(/<fieldset class="question"/g) ?? []).length, 3)
 
   const htmlBody = renderPage({ title: 'Design', bot: 'Bot', createdAt: new Date('2026-12-28T00:00:00Z'), summary: 'Summary.', body: '<p>HTML body</p>\n{{question:first}}', format: 'html', questions: THREE_QUESTIONS, language: 'en' })
-  assert.ok(htmlBody.indexOf('<p>HTML body</p>') < htmlBody.indexOf('<form class="questions" id="answers"'))
+  assert.ok(htmlBody.indexOf('<p>HTML body</p>') < htmlBody.indexOf('<form class="questions" data-version='))
   assert.equal((htmlBody.match(/<fieldset class="question"/g) ?? []).length, 3)
 })
 
@@ -155,4 +155,80 @@ test('inbox-add rejects unknown or duplicate question markers without creating f
       assert.deepEqual(entries, [], 'failed runs create neither entry JSON nor pages/')
     } finally { await rm(dir, { recursive: true, force: true }) }
   }
+})
+
+test('body elements with colliding ids or data-question cannot hijack the answer form or question boxes', () => {
+  const body = [
+    '<h2 id="answers">Answers</h2>',
+    '<p id="answer-status">Body status</p>',
+    '<p id="unanswered">Body unanswered</p>',
+    '<div id="question-first">Body anchor</div>',
+    '<fieldset data-question="first"><input type="radio" name="choice:first" value="A" checked></fieldset>',
+    '',
+    '{{question:first}}'
+  ].join('\n')
+  const page = renderPage({ title: 'Collision', bot: 'Bot', createdAt: new Date('2026-12-28T00:00:00Z'), summary: 'Summary.', body, format: 'markdown', questions: THREE_QUESTIONS.slice(0, 2), language: 'en' })
+  const scriptBlock = page.slice(page.indexOf('<script>'), page.indexOf('</script>'))
+  assert.doesNotMatch(scriptBlock, /getElementById\(['"](?:answers|answer-status|unanswered)['"]\)/, 'script must not grab elements by colliding document IDs')
+  assert.match(scriptBlock, /currentScript\.previousElementSibling/, 'script must anchor to its own form')
+  const nonceMatch = /data-inbox-q="([a-f0-9]+)"/.exec(page)
+  assert.ok(nonceMatch, 'rendered question fieldsets carry a per-render token')
+  const nonce = nonceMatch[1]
+  assert.equal((page.match(new RegExp(`data-inbox-q="${nonce}"`, 'g')) ?? []).length, 2, 'only rendered questions carry the token')
+  assert.match(scriptBlock, new RegExp(`data-inbox-q`), 'script scopes question lookups by the per-render token')
+  assert.equal((page.match(/id="question-first"/g) ?? []).length, 1, 'rendered question id does not collide with body id="question-first"')
+})
+
+test('indented fenced code blocks (up to 3 spaces) ignore markers inside and place markers after closing', () => {
+  const body = [
+    'Paragraph right before indented fence',
+    '  ```markdown',
+    '  {{question:missing}}',
+    '  {{question:first}}',
+    '  ```',
+    '',
+    '   ~~~',
+    '   {{question:also-missing}}',
+    '   ~~~',
+    '',
+    '```',
+    '{{question:first}}',
+    '   ```',
+    '',
+    '{{question:first}}'
+  ].join('\n')
+  const page = renderPage({ title: 'Indented', bot: 'Bot', createdAt: new Date('2026-12-28T00:00:00Z'), summary: 'Summary.', body, format: 'markdown', questions: [THREE_QUESTIONS[0]], language: 'en' })
+  assert.match(page, /<p>Paragraph right before indented fence<\/p>\n<pre><code>  \{\{question:missing\}\}\n  \{\{question:first\}\}<\/code><\/pre>/)
+  assert.match(page, /<pre><code>   \{\{question:also-missing\}\}<\/code><\/pre>/)
+  assert.match(page, /<pre><code>\{\{question:first\}\}<\/code><\/pre>/)
+  assert.equal((page.match(/<fieldset class="question"/g) ?? []).length, 1)
+  assert.ok(page.lastIndexOf('</code></pre>') < page.indexOf('<fieldset class="question"'), 'marker after indented closing fence is placed outside the code block')
+})
+
+test('markers inside single-line and multi-line HTML comments are neither validated nor placed', () => {
+  const body = [
+    '<!-- {{question:missing}} -->',
+    '<!--',
+    '{{question:first}}',
+    '',
+    '{{question:missing}}',
+    '-->',
+    'HTML comments start with `<!--` in Markdown.',
+    '{{question:2}}',
+    'Intro text <!-- comment',
+    '{{question:third}}',
+    '{{question:2}}',
+    '-->',
+    'After comment.'
+  ].join('\n')
+  const page = renderPage({ title: 'Comments', bot: 'Bot', createdAt: new Date('2026-12-28T00:00:00Z'), summary: 'Summary.', body, format: 'markdown', questions: THREE_QUESTIONS, language: 'en' })
+  assert.equal((page.match(/<fieldset class="question"/g) ?? []).length, 3)
+  const formStart = page.indexOf('<form class="questions"')
+  const beforeForm = page.slice(0, formStart)
+  const inForm = page.slice(formStart)
+  assert.match(beforeForm, /<!--\n\{\{question:first\}\}\n\n\{\{question:missing\}\}\n-->/, 'multi-line comment keeps its raw marker text')
+  assert.match(beforeForm, /data-question="2"/, 'question 2 after inline backtick `<!--` is placed inline')
+  assert.doesNotMatch(beforeForm, /data-question="first"/, 'commented-out question 1 is not placed in the body')
+  assert.doesNotMatch(beforeForm, /data-question="third"/, 'mid-line commented-out question 3 is not placed in the body')
+  assert.match(inForm, /data-question="first"[\s\S]*data-question="third"/, 'commented-only questions fall back after the body in JSON order')
 })
